@@ -982,9 +982,9 @@ h1{font-size:34px;font-weight:800;line-height:1.2;margin:10px 0 4px;color:var(--
 .enter .card:nth-child(2){animation-delay:.06s}.enter .card:nth-child(3){animation-delay:.12s}
 .enter .card:nth-child(4){animation-delay:.18s}.enter .card:nth-child(5){animation-delay:.24s}
 .enter .card:nth-child(n+6){animation-delay:.3s}
-.hero{display:flex;align-items:center;gap:12px;padding:28px 22px;flex-wrap:wrap;color:#ffffff;border:1px solid var(--line);background:#101010}
+.hero{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:28px 22px;flex-wrap:wrap;color:#ffffff;border:1px solid var(--line);background:#101010}
 .hero .num{font-size:52px;font-weight:800;font-variant-numeric:tabular-nums;line-height:.95;min-width:56px;text-align:center;color:#2fbf9b}
-.hero>div:nth-child(2){flex:1;min-width:128px}.hero .lbl{font-size:17px;white-space:nowrap;font-weight:800;line-height:1.45}
+.hero>div:nth-child(2){flex:none;min-width:128px}.hero .lbl{font-size:17px;white-space:nowrap;font-weight:800;line-height:1.45}
 .hero .meta2{color:#a8a8a8;font-size:14px;line-height:1.8;margin-top:4px}
 .badge{display:inline-block;background:var(--gold-dim);color:#2fbf9b;border-radius:999px;padding:0 10px;font-size:12px;font-weight:700;margin-inline-start:8px;vertical-align:2px}
 button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
@@ -1021,7 +1021,7 @@ nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentCol
 .wnet{padding:4px 0 8px}.wmore{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
 .wmore summary{color:var(--muted);font-weight:700;cursor:pointer;padding:10px 0;min-height:44px}
 .wmore .wnet{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
-.rviz{flex:none;width:82px;height:82px;margin-inline-start:auto}
+.rviz{flex:none;width:110px;height:110px;margin:0 auto}
 .rviz .body{fill:#161616;stroke:var(--line2)}
 .rviz .ant{stroke:#ffffff;stroke-width:2.4;stroke-linecap:round}
 .rviz .wave{fill:none;stroke:var(--gold);stroke-width:2.4;stroke-linecap:round;opacity:.25;animation:wave 2.6s ease-in-out infinite}
@@ -1034,7 +1034,7 @@ nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentCol
 @keyframes orbit{to{transform:rotate(360deg)}}
 .rviz .sat{fill:var(--gold)}.rviz .sat2{fill:var(--navy2)}
 .rviz .ring{fill:none;stroke:var(--line);stroke-dasharray:2 5}
-.rviz.big{width:132px;height:132px;margin:6px 0 2px}
+.rviz.big{display:block;width:132px;height:132px;margin:6px auto 2px}#splash,#login{text-align:center}#login .card{text-align:start}
 .hero .rviz .body{fill:rgba(248,246,241,.10);stroke:rgba(248,246,241,.4)}
 .hero .rviz .ant{stroke:var(--ivory)}.hero .rviz .sat2{fill:var(--ivory)}
 .hero .rviz .ring{stroke:rgba(248,246,241,.28)}
