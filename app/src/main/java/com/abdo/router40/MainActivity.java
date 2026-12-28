@@ -316,7 +316,7 @@ public class MainActivity extends Activity {
                     prefs.edit().remove("pw_iv").remove("pw_ct").apply();
                 sessionBase.clear();
                 if (gen != generation) return;
-                connected = true;
+                connected = true; UsageService.manualSessionActive = true;
                 // UI opens immediately after auth; data loads in background.
                 runOnUiThread(() -> { buildShell(); render(); setStatus("متصل • جارٍ التحديث…"); });
                 try {
@@ -393,7 +393,7 @@ public class MainActivity extends Activity {
         row.addView(retry);
         Button out = btn("تسجيل الخروج", ELEV, TEXT);
         out.setLayoutParams(new LinearLayout.LayoutParams(0, dp(50), 1));
-        out.setOnClickListener(v -> { connected = false; sessionPassword = "";
+        out.setOnClickListener(v -> { connected = false; UsageService.manualSessionActive = false; sessionPassword = "";
             ZyxelClient old = client; client = null;
             if (old != null) io.execute(old::logout); showLogin(); });
         row.addView(out);
@@ -904,7 +904,7 @@ out.add(d); }
         edit.setOnClickListener(v -> showLogin()); c.addView(edit);
         Button logout = btn("تسجيل الخروج", ELEV, TEXT);
         logout.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-        logout.setOnClickListener(v -> { connected = false; sessionPassword = "";
+        logout.setOnClickListener(v -> { connected = false; UsageService.manualSessionActive = false; sessionPassword = "";
             ZyxelClient old = client; client = null; sessionBase.clear();
             if (old != null) io.execute(old::logout); showLogin(); });
         c.addView(logout);

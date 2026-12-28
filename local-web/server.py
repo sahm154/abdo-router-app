@@ -191,25 +191,34 @@ def _key_like(o, *needles):
     return None
 
 def _counter_pair(h):
-    """(sent, received) bytes from an object, incl. nested TR-181 Stats dicts."""
-    sent = recv = -1
+    """(sent, received) bytes: exact known fields first, else first plausible
+    field. Never a total/aggregate (that would charge the whole network to
+    one device), never the max across fields."""
     objs = []; _collect(h, objs)
+    sent = recv = -1
+    for o in objs:
+        if sent < 0: sent = _long_field(o, SENT_FIELDS)
+        if recv < 0: recv = _long_field(o, RECV_FIELDS)
+    if sent >= 0 and recv >= 0: return sent, recv
     for o in objs:
         for k, v in o.items():
             lk = re.sub(r"[^a-z]", "", k.lower())
             if "packet" in lk or "byte" not in lk: continue
+            if any(x in lk for x in ("total","aggregate","sum","allbytes")): continue
             try: val = int(float(str(v).replace(",", "").strip()))
             except Exception: continue
-            if any(x in lk for x in ("sent","transmit","tx","upload","outgoing")):
-                sent = max(sent, val)
-            elif any(x in lk for x in ("received","receive","rx","download","incoming")):
-                recv = max(recv, val)
+            if sent < 0 and any(x in lk for x in ("sent","transmit","tx","upload","outgoing")):
+                sent = val
+            elif recv < 0 and any(x in lk for x in ("received","receive","rx","download","incoming")):
+                recv = val
     return sent, recv
 
 def _name_of(h):
     return " ".join(str(h.get(k, "")) for k in
         ("Name","Alias","Interface","X_ZYXEL_InterfaceName","X_ZYXEL_IfName",
          "X_ZYXEL_SrvName","LowerLayers","X_ZYXEL_Type","Type")).lower()
+
+_PROBE_CACHE = {}  # host -> {"dev": oid|None, "wan": oid|None}; probe once per run
 
 class ZyxelClient:
     def __init__(self, host, https=False):
@@ -224,17 +233,18 @@ class ZyxelClient:
             urllib.request.HTTPSHandler(context=ctx))
         self.aes_key = None; self.session_key = None
         self.user = ""; self.password = ""  # RAM only, for auto re-login
+        self.host_key = h
         self.wan_sent = -1; self.wan_received = -1; self.diag = ""
         self.pppoe_diag = ""
 
-    def send(self, path, method, body=None):
+    def send(self, path, method, body=None, timeout=8):
         req = urllib.request.Request(self.base + path, method=method,
             data=body.encode() if body else None,
             headers={"Accept": "application/json, text/plain, */*",
                      "Content-Type": "application/json",
                      **({"CSRFToken": self.session_key} if self.session_key else {})})
         try:
-            with self.opener.open(req, timeout=8) as r:
+            with self.opener.open(req, timeout=timeout) as r:
                 return r.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             raise RouterError(f"HTTP {e.code} من الراوتر")
@@ -256,15 +266,15 @@ class ZyxelClient:
     def login(self, user, password):
         if self.session_key: self.logout()  # never stack sessions on the router
         last = None
-        for attempt in range(3):
+        for attempt in range(2):  # one retry, busy-session only (lockout guard)
             try:
                 self._login_once(user.strip(), password.strip("\r\n"))
                 self.user, self.password = user.strip(), password.strip("\r\n")
                 return
             except RouterError as e:
                 last = e
-                if getattr(e, "retryable", False) and attempt < 2:
-                    self.logout(); time.sleep(0.8 * (attempt + 1)); continue
+                if getattr(e, "busy", False) and attempt < 1:
+                    self.logout(); time.sleep(0.8); continue
                 raise
         raise last
 
@@ -298,8 +308,8 @@ class ZyxelClient:
             if any(x in low for x in ("already","logged","session","busy","in use","another")):
                 err = RouterError("الراوتر مشغول بجلسة دخول أخرى. جارٍ إغلاقها وإعادة المحاولة…")
             else:
-                err = RouterError("وصل رد غير مفهوم من الراوتر أثناء تسجيل الدخول. حاول مرة أخرى.")
-            err.retryable = True; raise err
+                raise RouterError("وصل رد غير مفهوم من الراوتر أثناء تسجيل الدخول. حاول مرة أخرى.")
+            err.busy = True; raise err
         result = str(res.get("result", ""))
         if "SUCCESS" in result.upper() or self.session_key:
             if not self.session_key:
@@ -308,13 +318,12 @@ class ZyxelClient:
         u = result.upper()
         if any(x in u for x in ("ALREADY","BUSY","IN_USE","ANOTHER","MAX","SESSION","LOGGED")):
             err = RouterError("الراوتر مشغول بجلسة دخول أخرى. أغلق صفحة الراوتر أو انتظر قليلًا.")
-            err.retryable = True; raise err
+            err.busy = True; raise err
         if any(x in u for x in ("LOCK","CAPTCHA","VERIFY","TOO_MANY","LIMIT","BLOCK")):
             raise RouterError("أوقف الراوتر محاولات الدخول مؤقتًا. انتظر بضع دقائق.")
         if any(x in u for x in ("PASSWORD","PASSWD","ACCOUNT","CREDENTIAL","AUTH_FAIL","LOGIN_FAIL")):
             raise RouterError("اسم المستخدم أو كلمة المرور غير صحيحة.")
-        err = RouterError("رفض الراوتر تسجيل الدخول لسبب غير واضح، وليس بالضرورة كلمة المرور.")
-        err.retryable = True; raise err
+        raise RouterError("رفض الراوتر تسجيل الدخول لسبب غير واضح، وليس بالضرورة كلمة المرور.")
 
     def logout(self):
         if self.session_key:
@@ -326,20 +335,21 @@ class ZyxelClient:
     def _stale(self, res):
         return isinstance(res, dict) and res.get("result") != "ZCFG_SUCCESS" and \
             any(x in str(res.get("result","")).upper() for x in self._STALE)
-    def dal_get(self, oid):
+    def dal_get(self, oid, timeout=8, retry=True):
         if not self.session_key: self.relogin()
         try:
             res = self._decrypt_maybe(self.send(
-                f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}", "GET"))
+                f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}", "GET", timeout=timeout))
         except Exception:
+            if not retry: raise
             self.relogin()  # stale session after iOS suspend: fresh keys, retry once
             res = self._decrypt_maybe(self.send(
-                f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}", "GET"))
+                f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}", "GET", timeout=timeout))
             return res
-        if self._stale(res):
+        if self._stale(res) and retry:
             self.relogin()
             res = self._decrypt_maybe(self.send(
-                f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}", "GET"))
+                f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}", "GET", timeout=timeout))
         return res
 
     def dal_write(self, method, oid, index, data):
@@ -381,13 +391,16 @@ class ZyxelClient:
             s, r = _counter_pair(h)
             if s >= 0: d["sent"] = s
             if r >= 0: d["received"] = r
+        cache = _PROBE_CACHE.setdefault(self.host_key, {})
         if any(d["sent"] < 0 and d["received"] < 0 for d in by_mac.values()):
-            for oid in ("LanHostInfo","Device.Hosts.Host","wlan_station_status",
+            dev_oids = ("LanHostInfo","Device.Hosts.Host","wlan_station_status",
                         "Device.WiFi.AccessPoint.AssociatedDevice","WLanInfo",
                         "Device.WiFi.AccessPoint","dhcp_client",
-                        "Device.DHCPv4.Server.Pool.Client","EthInfo"):
+                        "Device.DHCPv4.Server.Pool.Client","EthInfo")
+            if "dev" in cache: dev_oids = (cache["dev"],) if cache["dev"] else ()
+            for oid in dev_oids:
                 try:
-                    objs = []; _collect(self.dal_get(oid), objs)
+                    objs = []; _collect(self.dal_get(oid, timeout=2, retry=False), objs)
                     diag.append(f"oid={oid} keys={sorted({k for o in objs for k in o})}")
                     for h in objs:
                         mac = _mac_of(h)
@@ -402,15 +415,19 @@ class ZyxelClient:
                             if r >= 0: d["received"] = r
                 except Exception as ex:
                     diag.append(f"oid={oid} error={type(ex).__name__}")
-                if not any(d["sent"] < 0 and d["received"] < 0 for d in by_mac.values()):
-                    break
+                if any(d["sent"] >= 0 or d["received"] >= 0 for d in by_mac.values()):
+                    cache["dev"] = oid; break
+            else:
+                if "dev" not in cache: cache["dev"] = None  # probed: none work, stop asking
         self.wan_sent = self.wan_received = -1
         fallback = (-1, -1)
-        for oid in ("InterfaceStats","WANInfo","Device.PPP.Interface",
+        wan_oids = ("InterfaceStats","WANInfo","Device.PPP.Interface",
                     "Device.IP.Interface","EthInfo","Device.Ethernet.Interface",
-                    "cardpage_status","WLanInfo"):
+                    "cardpage_status","WLanInfo")
+        if "wan" in cache: wan_oids = (cache["wan"],) if cache["wan"] else ()
+        for oid in wan_oids:
             try:
-                objs = []; _collect(self.dal_get(oid), objs)
+                objs = []; _collect(self.dal_get(oid, timeout=2, retry=False), objs)
                 diag.append(f"oid={oid} keys={sorted({k for o in objs for k in o})}")
                 for h in objs:
                     s, r = _counter_pair(h)
@@ -420,9 +437,13 @@ class ZyxelClient:
                         self.wan_sent, self.wan_received = s, r; break
                     if fallback[0] < 0 and not any(x in nm for x in ("lan","wlan","wifi","br0")):
                         fallback = (s, r)
-                if self.wan_sent >= 0 or self.wan_received >= 0: break
+                if self.wan_sent >= 0 or self.wan_received >= 0:
+                    cache["wan"] = oid; break
+                if fallback[0] >= 0 and "wan" not in cache: cache["wan"] = oid
             except Exception as ex:
                 diag.append(f"oid={oid} error={type(ex).__name__}")
+        else:
+            if "wan" not in cache: cache["wan"] = None
         if self.wan_sent < 0 and self.wan_received < 0:
             self.wan_sent, self.wan_received = fallback
         if self.pppoe_diag: diag.append(self.pppoe_diag)
@@ -441,7 +462,7 @@ class ZyxelClient:
             out.append({"name": str(r.get("Name","")),
                         "mac": str(r.get("MACAddress","")).upper(),
                         "index": int(r.get("Index", -1)),
-                        "enabled": bool(r.get("Enable", False)),
+                        "enabled": bool(_bool_field(r, ["Enable","Enabled","Active"])),
                         "order": int(r.get("Order", 0))})
         return out
 
@@ -514,11 +535,15 @@ class ZyxelClient:
         q_t, c_t = info["queues"][0], info["classes"][0]
         rate_key = _key_like(q_t, "ratelimit", "rate_limit", "shapingrate")
         if not rate_key: raise RouterError("لا يتضمن إعداد السرعة حقلًا معروفًا للحد.")
-        for tag, mbps, iface, direction in (("D",down_mbps,"LAN","dest"),
+        try:
+         for tag, mbps, iface, direction in (("D",down_mbps,"LAN","dest"),
                                             ("U",up_mbps,"WAN","source")):
             if mbps <= 0: continue
             q_name = f"RouterQ-{suffix}-{tag}"
             q = self._clone(q_t, q_name); q[rate_key] = mbps * 1000
+            for k in list(q):  # never carry another device's MAC/IP in the clone
+                if any(x in k.lower() for x in ("mac","ipaddr","ip_addr","sourceip","destip")):
+                    q[k] = ""
             ifk = _key_like(q, "interface")
             if ifk and q.get(ifk):
                 q[ifk] = re.sub(r"(?i)LAN|WAN", iface, str(q[ifk]))
@@ -530,6 +555,10 @@ class ZyxelClient:
                 nk = _key_like(o, "name")
                 if nk and o.get(nk) == q_name: created = o
             if not created: raise RouterError("لم تُحفظ قاعدة السرعة على الراوتر.")
+            try: saved_rate = int(float(str(created.get(rate_key, -1))))
+            except Exception: saved_rate = -1
+            if saved_rate != mbps * 1000:
+                raise RouterError("حفظ الراوتر حد سرعة مختلفًا عن المطلوب. تم التراجع.")
             c = self._clone(c_t, f"RouterC-{suffix}-{tag}")
             mac_key = None
             for k in c:
@@ -537,6 +566,10 @@ class ZyxelClient:
                 if "mac" in lk and direction in lk: mac_key = k; break
                 if "mac" in lk and not mac_key: mac_key = k
             if not mac_key: raise RouterError("لا يتضمن المصنّف حقلًا معروفًا لعنوان MAC.")
+            for k in list(c):  # strip cloned MAC/IP, then set only this device
+                if k != mac_key and any(x in k.lower() for x in
+                        ("mac","ipaddr","ip_addr","sourceip","destip","destinationip")):
+                    c[k] = ""
             c[mac_key] = mac.upper()
             mk = _key_like(c, "macmask", "mac_mask")
             if mk: c[mk] = "FF:FF:FF:FF:FF:FF"
@@ -549,6 +582,13 @@ class ZyxelClient:
             ok = _key_like(c, "order")
             if ok: c[ok] = 1
             self.dal_write("POST", info["classOid"], None, c)
+        except Exception:
+            try:  # rollback partial rules, never leave half a limit
+                info2 = self._probe_qos()
+                self._delete_by_prefix(info2["classOid"], info2["classes"], "RouterC-" + suffix)
+                self._delete_by_prefix(info2["queueOid"], info2["queues"], "RouterQ-" + suffix)
+            except Exception: pass
+            raise
         verify = self._probe_qos()
         if not any((_key_like(o,"name") and str(o.get(_key_like(o,"name"),""))
                     .startswith("RouterC-" + suffix)) for o in verify["classes"]):
@@ -594,7 +634,12 @@ class ZyxelClient:
         if not info.get("raw") or not info.get("userKey"):
             raise RouterError("لم يتم التعرف على إعدادات PPPoE في هذا الراوتر.")
         o = copy.deepcopy(info["raw"]); o[info["userKey"]] = user
-        if password:
+        # Never send a masked/empty password back: drop every password field
+        # unless a real new one was typed (a sent "****" would kill the line).
+        for k in list(o):
+            if any(x in k.lower() for x in ("password","passwd","passphrase")):
+                del o[k]
+        if password and set(password) != {"*"}:
             if not info["passKey"]: raise RouterError("لا يوجد حقل معروف لكلمة مرور PPPoE.")
             o[info["passKey"]] = password
         if info["encapKey"] and "PPPOE" not in info["encap"].upper():
@@ -622,6 +667,19 @@ class Ledger:
         return cur - last if cur >= last else cur  # reset/wrap
     def accumulate(self, ident, sent, received):
         if sent < 0 and received < 0: return
+        if sent < 0 or received < 0:
+            # One direction vanished: re-baseline, add nothing. Otherwise its
+            # return would dump the whole gap into one day as a huge delta.
+            with self.lock:
+                e = self.data.setdefault(ident, {})
+                if sent >= 0: e["last_s"] = sent
+                else: e.pop("last_s", None)
+                if received >= 0: e["last_r"] = received
+                else: e.pop("last_r", None)
+                tmp = self.path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as fh: json.dump(self.data, fh)
+                os.replace(tmp, self.path)
+            return
         now = datetime.datetime.now()
         day, mon = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
         with self.lock:
@@ -670,13 +728,15 @@ class App:
             self.ledger.accumulate(d["mac"], d["sent"], d["received"])
         self.ledger.accumulate("WAN", client.wan_sent, client.wan_received)
     def poll_loop(self):
-        # Background accumulation while host runs: re-login every 5 min per session.
+        # Background accumulation reuses the MANUAL session only: the router
+        # allows one session, so a background login would evict Abdo's own.
+        # Never logs in, never logs out; no live session = skip this round.
         while not self.poll_stop.wait(300):
             with self.lock: sessions = list(self.sessions.values())
             for s in sessions:
-                try:
-                    c = ZyxelClient(s["host"]); c.login(s["user"], s["pass"])
-                    self.record_usage(c, c.devices()); c.logout()
+                c = s["client"]
+                if not c.session_key: continue
+                try: self.record_usage(c, c.devices())
                 except Exception: pass
 
 APP = App()
@@ -710,7 +770,7 @@ nav{position:fixed;bottom:0;left:0;right:0;background:#0a0a0a;border-top:1px sol
 nav button{flex:1;background:none;color:#a8a8a8;border-radius:0;margin:0;padding:14px 4px calc(14px + env(safe-area-inset-bottom));font-size:14px}
 nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#a8a8a8;font-size:12px;direction:ltr;text-align:left}
 </style></head><body><div class="wrap">
-<section id="login"><h1>Router</h1><div class="sub">تسجيل الدخول إلى الراوتر</div>
+<section id="login"><h1>Router</h1><div class="sub">تسجيل الدخول إلى الراوتر</div><div class="err">تحذير: الموقع ده HTTP على شبكة البيت بس. شغّله على شبكة موثوقة فقط، مش شبكة ضيوف، وما تعرضوش على الإنترنت.</div>
 <div class="card"><label>عنوان الراوتر</label><input id="host" value="192.168.1.1" dir="ltr">
 <label>اسم المستخدم</label><input id="user" autocomplete="username">
 <label>كلمة المرور</label><input id="pass" type="password" autocomplete="current-password">
@@ -752,7 +812,7 @@ async function refresh(){try{const j=await api('/api/devices');DEV=j.devices;DIA
 function renderDevices(){$('tab-devices').innerHTML=DEV.map((d,i)=>`<div class="card">
  <div class="dev"><div><div class="name"><span class="dot ${d.active?'on':''}"></span>${esc(d.name)}</div>
  <div class="meta">${d.ip} · ${d.mac}</div></div>
- <button class="small ${d.blocked?'ghost':'danger'}" onclick="block(${i})">${d.blocked?'فك الحظر':'حظر'}</button></div>
+ <button class="small ${d.blocked?'ghost':'danger'}" onclick="block(${i})">${d.blocked?'فك حظر IPv4':'حظر إنترنت IPv4'}</button></div>
  <div class="gb">اليوم <b>${gb(d.usage.today)}</b> · الشهر <b>${gb(d.usage.month)}</b> · الإجمالي <b>${gb(d.usage.all)}</b></div>
  <div class="row"><span>تنزيل <b id="dv${i}">0</b></span><input type="range" min="0" max="30" value="0" id="down${i}" oninput="$('dv${i}').textContent=this.value"></div>
  <div class="row"><span>رفع <b id="uv${i}">0</b></span><input type="range" min="0" max="30" value="0" id="up${i}" oninput="$('uv${i}').textContent=this.value"></div>

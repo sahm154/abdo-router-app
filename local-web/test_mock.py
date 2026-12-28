@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Mock Zyxel router + end-to-end API test. Run: python3 test_mock.py"""
+import base64, json, os, subprocess, sys, tempfile, threading, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import server as S
+
+# --- generate RSA key with openssl, parse n/e/d for mock decryption ---
+tmp = tempfile.mkdtemp()
+subprocess.run(["openssl","genrsa","-out",tmp+"/k.pem","2048"],capture_output=True,check=True)
+subprocess.run(["openssl","rsa","-in",tmp+"/k.pem","-pubout","-out",tmp+"/p.pem"],
+               capture_output=True,check=True)
+txt = subprocess.run(["openssl","rsa","-in",tmp+"/k.pem","-text","-noout"],
+                     capture_output=True,text=True,check=True).stdout
+def grab(label, nxt):
+    part = txt.split(label)[1].split(nxt)[0]
+    hexs = "".join(c for c in part if c in "0123456789abcdef:")
+    return int(hexs.replace(":",""),16)
+N = grab("modulus:","publicExponent"); D = grab("privateExponent:","prime1")
+PUB_PEM = open(tmp+"/p.pem").read()
+
+STATE = {"aes": None, "counters": 1000, "blocked": [], "queues": [], "classes": [],
+         "pppoe": {"Index":0,"Name":"Internet","PPPUsername":"old@isp","PPPPassword":"x",
+                   "Encapsulation":"PPPoE","VLANID":10,"MTU":1492}}
+def enc(obj):
+    iv = os.urandom(32)
+    ct = S.aes_cbc_encrypt(STATE["aes"], iv[:16], json.dumps(obj).encode())
+    return json.dumps({"content":base64.b64encode(ct).decode(),
+                       "iv":base64.b64encode(iv).decode()}).encode()
+def dec(body):
+    o = json.loads(body)
+    return json.loads(S.aes_cbc_decrypt(STATE["aes"], base64.b64decode(o["iv"])[:16],
+                                        base64.b64decode(o["content"])))
+
+class Mock(BaseHTTPRequestHandler):
+    def log_message(self,*a): pass
+    def reply(self, body):
+        self.send_response(200); self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(body))); self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        if self.path == "/getRSAPublickKey":
+            return self.reply(json.dumps({"RSAPublicKey":PUB_PEM}).encode())
+        oid = self.path.split("oid=")[1].split("&")[0]
+        c = STATE["counters"]; STATE["counters"] += 500_000_000  # +0.5GB per read
+        data = {
+          "lanhosts":{"result":"ZCFG_SUCCESS","Object":[{"IPAddress":"192.168.1.5",
+            "HostName":"iPhone","PhysAddress":"AA:BB:CC:DD:EE:FF","Active":True,
+            "BytesSent":c//2,"BytesReceived":c}]},
+          "InterfaceStats":{"result":"ZCFG_SUCCESS","Object":[{"Name":"br_wan",
+            "BytesSent":c,"BytesReceived":c*2}]},
+          "status":{"result":"ZCFG_SUCCESS","Object":[{"ModelName":"VMG3625-T50B"}]},
+          "firewall_acl":{"result":"ZCFG_SUCCESS","Object":STATE["blocked"]},
+          "qos_queue":{"result":"ZCFG_SUCCESS","Object":STATE["queues"] or
+            [{"Index":0,"Name":"Default","RateLimit":0,"Priority":1,"Interface":"LAN"}]},
+          "qos_classifier":{"result":"ZCFG_SUCCESS","Object":STATE["classes"] or
+            [{"Index":0,"Name":"DefaultC","DestMACAddress":"","QueueIndex":0}]},
+          "broadband":{"result":"ZCFG_SUCCESS","Object":[STATE["pppoe"]]},
+        }.get(oid, {"result":"ZCFG_FAIL"})
+        return self.reply(enc(data))
+    def do_POST(self): self.write()
+    def do_PUT(self): self.write()
+    def do_DELETE(self): self.write()
+    def write(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length",0)))
+        if self.path == "/UserLogin":
+            o = json.loads(body)
+            em = pow(int.from_bytes(base64.b64decode(o["key"]),"big"), D, N)
+            em = em.to_bytes((N.bit_length()+7)//8,"big")
+            STATE["aes"] = base64.b64decode(em.split(b"\x00",2)[2])
+            plain = dec(body)
+            assert plain["Input_Account"] == "admin"
+            assert base64.b64decode(plain["Input_Passwd"]) == b"secret123"
+            return self.reply(enc({"result":"ZCFG_SUCCESS","sessionkey":"sk1"}))
+        if "UserLogout" in self.path: return self.reply(b"{}")
+        oid = self.path.split("oid=")[1].split("&")[0]
+        data = dec(body) if body else {}
+        idx = int(self.path.split("Index=")[1]) if "Index=" in self.path else None
+        if oid == "firewall_acl" and self.command == "POST":
+            data["Index"] = len(STATE["blocked"]); STATE["blocked"].append(data)
+        if oid == "firewall_acl" and self.command == "DELETE":
+            STATE["blocked"] = [r for r in STATE["blocked"] if r["Index"] != idx]
+        if oid == "qos_queue" and self.command == "POST":
+            data["Index"] = len(STATE["queues"]) + 1; STATE["queues"].append(data)
+        if oid == "qos_queue" and self.command == "DELETE":
+            STATE["queues"] = [q for q in STATE["queues"] if q["Index"] != idx]
+        if oid == "qos_classifier" and self.command == "POST":
+            data["Index"] = len(STATE["classes"]) + 1; STATE["classes"].append(data)
+        if oid == "qos_classifier" and self.command == "DELETE":
+            STATE["classes"] = [q for q in STATE["classes"] if q["Index"] != idx]
+        if oid == "broadband" and self.command == "PUT":
+            STATE["pppoe"] = data
+        return self.reply(enc({"result":"ZCFG_SUCCESS","sessionkey":"sk1"}))
+
+mock = ThreadingHTTPServer(("127.0.0.1",0), Mock)
+threading.Thread(target=mock.serve_forever,daemon=True).start()
+S.APP.ledger = S.Ledger(os.path.join(tmp,"ledger.json"))
+app = ThreadingHTTPServer(("127.0.0.1",0), S.Handler)
+threading.Thread(target=app.serve_forever,daemon=True).start()
+BASE = f"http://127.0.0.1:{app.server_address[1]}"
+cookie = ""
+def api(path, data=None):
+    global cookie
+    req = urllib.request.Request(BASE+path, method="POST" if data is not None else "GET",
+        data=json.dumps(data).encode() if data is not None else None,
+        headers={"Content-Type":"application/json","Cookie":cookie})
+    try:
+        with urllib.request.urlopen(req) as r:
+            if r.headers.get("Set-Cookie"): cookie = r.headers["Set-Cookie"].split(";")[0]
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+# RSA parse/encrypt roundtrip against openssl key
+n,e = S.rsa_parse_pubkey(base64.b64decode("".join(PUB_PEM.splitlines()[1:-1])))
+assert n == N and e == 65537
+em = pow(int.from_bytes(S.rsa_encrypt(n,e,b"hello"),"big"),D,N).to_bytes(256,"big")
+assert em.endswith(b"\x00hello")
+
+code,j = api("/api/login",{"host":f"127.0.0.1:{mock.server_address[1]}",
+                           "user":"admin","pass":"secret123"})
+assert code == 200 and j["model"] == "VMG3625-T50B", (code,j)
+code,j = api("/api/devices"); assert code == 200, j
+d = j["devices"][0]; assert d["name"]=="iPhone" and not d["blocked"]
+assert d["usage"]["all"] == 0, d["usage"]          # first sighting = baseline
+code,j = api("/api/devices")
+assert j["devices"][0]["usage"]["all"] > 0, j["devices"][0]["usage"]  # delta counted
+assert j["wan"]["all"] > 0
+code,j = api("/api/block",{"mac":d["mac"],"blocked":True}); assert code==200,j
+code,j = api("/api/devices"); assert j["devices"][0]["blocked"] is True
+code,j = api("/api/block",{"mac":d["mac"],"blocked":False}); assert code==200,j
+code,j = api("/api/limit",{"mac":d["mac"],"ip":d["ip"],"down":10,"up":5})
+assert code==200, j
+assert any(q["RateLimit"]==10000 for q in STATE["queues"]), STATE["queues"]
+code,j = api("/api/pppoe"); assert j["interfaces"][0]["user"]=="old@isp", j
+code,j = api("/api/pppoe",{"index":0,"user":"new@isp2","pass":"pw2","vlan":20,
+                           "mtu":1480,"vpi":None,"vci":None})  # no confirm
+assert code == 400, (code,j)
+code,j = api("/api/pppoe",{"index":0,"user":"new@isp2","pass":"pw2","vlan":20,
+                           "mtu":1480,"vpi":None,"vci":None,"confirm":True})
+assert code==200, j
+assert STATE["pppoe"]["PPPUsername"]=="new@isp2" and STATE["pppoe"]["VLANID"]==20
+# ledger delta unit: reset handling
+led = S.Ledger(os.path.join(tmp,"l2.json"))
+led.accumulate("M",100,200); led.accumulate("M",150,260)
+assert led.totals("M")["all"] == 110
+led.accumulate("M",10,20)  # counter reset
+assert led.totals("M")["all"] == 140
+# password never persisted
+assert "secret123" not in open(os.path.join(tmp,"ledger.json")).read()
+# --- Ponytail must-fix 1-8 regression tests ---
+# 8: exact counters win, totals never charged to a device; direction vanish re-baselines
+assert S._counter_pair({"BytesSent":10,"BytesReceived":20,"TotalBytesSent":999999,
+                        "TotalBytesReceived":888888}) == (10,20)
+assert S._counter_pair({"Stats":{"TxBytesTotal":999,"BytesSent":5,"BytesReceived":6}}) == (5,6)
+led2 = S.Ledger(os.path.join(tmp,"l3.json"))
+led2.accumulate("M",100,200); led2.accumulate("M",150,-1)   # recv vanishes
+led2.accumulate("M",200,100000)                              # returns: no huge dump
+assert led2.totals("M")["all"] == 50, led2.totals("M")  # sent delta only, no recv dump
+led2.accumulate("M",250,100100); assert led2.totals("M")["all"] == 200
+# 5: Enable as string "false" is NOT blocked
+c5 = S.ZyxelClient("192.168.1.1")
+c5.dal_get = lambda oid, **k: {"result":"ZCFG_SUCCESS","Object":[
+    {"Name":"RouterBlock-X","MACAddress":"AA:BB:CC:DD:EE:FF","Index":0,"Enable":"false","Order":1},
+    {"Name":"RouterBlock-Y","MACAddress":"AA:BB:CC:DD:EE:00","Index":1,"Enable":"true","Order":2}]}
+rules = c5.block_rules(); assert rules[0]["enabled"] is False and rules[1]["enabled"] is True, rules
+assert "حظر إنترنت IPv4" in open(S.__file__,encoding="utf-8").read()
+# 4: login retries once only for busy session, never for unknown refusal
+for kind, want in (("busy",2),("unknown",1)):
+    c4 = S.ZyxelClient("192.168.1.1"); calls = [0]
+    def fake_once(u,p,kind=kind,calls=calls):
+        calls[0] += 1; e = S.RouterError(kind)
+        if kind=="busy": e.busy = True
+        raise e
+    c4._login_once = fake_once; c4.logout = lambda: None
+    try: c4.login("admin","x"); assert False
+    except S.RouterError: pass
+    assert calls[0] == want, (kind,calls)
+# 1: masked PPPoE password is never sent back
+c1 = S.ZyxelClient("192.168.1.1"); sent = {}
+c1.dal_write = lambda m,oid,idx,data: sent.update(data) or {"result":"ZCFG_SUCCESS"}
+info = {"oid":"Device.PPP.Interface","index":1,"userKey":"Username","passKey":"Password",
+        "encapKey":None,"vlanKey":None,"mtuKey":None,"vpiKey":None,"vciKey":None,"encap":"",
+        "raw":{"Index":1,"Username":"old@isp","Password":"****","PPPPassword":"****"}}
+c1.pppoe_interfaces = lambda: [{"oid":info["oid"],"index":1,"user":"new@isp"}]
+c1.update_pppoe(info,"new@isp","",None,None,None,None)
+assert "Password" not in sent and "PPPPassword" not in sent, sent
+sent.clear(); c1.update_pppoe(info,"new@isp","****",None,None,None,None)
+assert "Password" not in sent, sent
+sent.clear(); c1.update_pppoe(info,"new@isp","realpw",None,None,None,None)
+assert sent["Password"] == "realpw", sent
+# 2: probe winners cached (no 17-OID sweep every refresh)
+assert S._PROBE_CACHE, "probe cache empty"
+# 7: QoS clone strips other device MAC/IP, wrong saved rate rolls back
+c7 = S.ZyxelClient("192.168.1.1"); writes = []
+q_t = {"Index":0,"Name":"Default","RateLimit":0,"Priority":1,"Interface":"LAN",
+       "DestMACAddress":"11:22:33:44:55:66","SourceIP":"192.168.1.99"}
+cl_t = {"Index":0,"Name":"DefaultC","DestMACAddress":"11:22:33:44:55:66",
+        "SourceMACAddress":"11:22:33:44:55:66","DestIP":"192.168.1.99","QueueIndex":0}
+state7 = {"queues":[dict(q_t)],"classes":[dict(cl_t)],"bad_rate":True}
+def probe7():
+    return {"queueOid":"qos_queue","classOid":"qos_classifier",
+            "queues":state7["queues"],"classes":state7["classes"]}
+def write7(method,oid,idx,data):
+    writes.append((method,oid,idx,dict(data)))
+    if method=="POST" and oid=="qos_queue":
+        q=dict(data); q["Index"]=5
+        if state7["bad_rate"]: q["RateLimit"]=999
+        state7["queues"].append(q)
+    if method=="POST" and oid=="qos_classifier":
+        cl=dict(data); cl["Index"]=6; state7["classes"].append(cl)
+    if method=="DELETE" and oid=="qos_queue":
+        state7["queues"]=[q for q in state7["queues"] if q["Index"]!=idx]
+    if method=="DELETE" and oid=="qos_classifier":
+        state7["classes"]=[q for q in state7["classes"] if q["Index"]!=idx]
+    return {"result":"ZCFG_SUCCESS"}
+c7._probe_qos = probe7; c7.dal_write = write7
+try:
+    c7.set_limit("AA:BB:CC:DD:EE:FF","192.168.1.5",10,0); assert False
+except S.RouterError: pass
+qpost = [w[3] for w in writes if w[0]=="POST" and w[1]=="qos_queue"][0]
+assert qpost["DestMACAddress"]=="" and qpost["SourceIP"]=="", qpost  # stripped
+assert not any(q["Name"].startswith("RouterQ-") for q in state7["queues"]), state7  # rolled back
+state7["bad_rate"]=False; writes.clear()
+c7.set_limit("AA:BB:CC:DD:EE:FF","192.168.1.5",10,0)
+cpost = [w[3] for w in writes if w[0]=="POST" and w[1]=="qos_classifier"][0]
+assert cpost["DestMACAddress"]=="AA:BB:CC:DD:EE:FF" and cpost["SourceMACAddress"]=="", cpost
+assert cpost["DestIP"] in ("","192.168.1.5"), cpost
+# 3+6: background never logs in over the manual session; LAN warning present
+src = open(S.__file__,encoding="utf-8").read()
+if "def poll_loop" in src:
+    seg = src.split("def poll_loop")[1].split("\nAPP =")[0]
+    assert ".login(" not in seg and ".logout(" not in seg, seg
+    assert "شبكة موثوقة" in src
+print("PONYTAIL MUST-FIX TESTS PASSED")
+print("ALL MOCK TESTS PASSED")

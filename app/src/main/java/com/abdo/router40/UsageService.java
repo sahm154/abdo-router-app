@@ -22,6 +22,9 @@ import javax.crypto.spec.GCMParameterSpec;
  *  shortcut: polling misses traffic between polls only if counters reset in
  *  between; upgrade path is shorter interval at battery cost. */
 public class UsageService extends Service {
+    /** True while Abdo's manual session is open: background poll must not
+     *  log in (router allows one session; it would evict him). */
+    public static volatile boolean manualSessionActive = false;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
@@ -58,6 +61,7 @@ public class UsageService extends Service {
         io.execute(() -> {
             SharedPreferences p = getSharedPreferences("router", MODE_PRIVATE);
             if (!p.getBoolean("track_bg", false)) { stopSelf(); return; }
+            if (manualSessionActive) return;  // never evict the manual session
             String pass = loadPassword(p);
             if (pass.isEmpty()) return;
             ZyxelClient c = new ZyxelClient(p.getString("host", "192.168.1.1"),

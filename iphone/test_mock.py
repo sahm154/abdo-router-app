@@ -172,4 +172,89 @@ led.accumulate("M",10,20)  # counter reset
 assert led.totals("M")["all"] == 140
 # password never in ledger (only in router-login.json, Abdo's choice)
 assert "secret123" not in open(os.path.join(tmp,"ledger.json")).read()
+# --- Ponytail must-fix 1-8 regression tests ---
+# 8: exact counters win, totals never charged to a device; direction vanish re-baselines
+assert S._counter_pair({"BytesSent":10,"BytesReceived":20,"TotalBytesSent":999999,
+                        "TotalBytesReceived":888888}) == (10,20)
+assert S._counter_pair({"Stats":{"TxBytesTotal":999,"BytesSent":5,"BytesReceived":6}}) == (5,6)
+led2 = S.Ledger(os.path.join(tmp,"l3.json"))
+led2.accumulate("M",100,200); led2.accumulate("M",150,-1)   # recv vanishes
+led2.accumulate("M",200,100000)                              # returns: no huge dump
+assert led2.totals("M")["all"] == 50, led2.totals("M")  # sent delta only, no recv dump
+led2.accumulate("M",250,100100); assert led2.totals("M")["all"] == 200
+# 5: Enable as string "false" is NOT blocked
+c5 = S.ZyxelClient("192.168.1.1")
+c5.dal_get = lambda oid, **k: {"result":"ZCFG_SUCCESS","Object":[
+    {"Name":"RouterBlock-X","MACAddress":"AA:BB:CC:DD:EE:FF","Index":0,"Enable":"false","Order":1},
+    {"Name":"RouterBlock-Y","MACAddress":"AA:BB:CC:DD:EE:00","Index":1,"Enable":"true","Order":2}]}
+rules = c5.block_rules(); assert rules[0]["enabled"] is False and rules[1]["enabled"] is True, rules
+assert "حظر إنترنت IPv4" in open(S.__file__,encoding="utf-8").read()
+# 4: login retries once only for busy session, never for unknown refusal
+for kind, want in (("busy",2),("unknown",1)):
+    c4 = S.ZyxelClient("192.168.1.1"); calls = [0]
+    def fake_once(u,p,kind=kind,calls=calls):
+        calls[0] += 1; e = S.RouterError(kind)
+        if kind=="busy": e.busy = True
+        raise e
+    c4._login_once = fake_once; c4.logout = lambda: None
+    try: c4.login("admin","x"); assert False
+    except S.RouterError: pass
+    assert calls[0] == want, (kind,calls)
+# 1: masked PPPoE password is never sent back
+c1 = S.ZyxelClient("192.168.1.1"); sent = {}
+c1.dal_write = lambda m,oid,idx,data: sent.update(data) or {"result":"ZCFG_SUCCESS"}
+info = {"oid":"Device.PPP.Interface","index":1,"userKey":"Username","passKey":"Password",
+        "encapKey":None,"vlanKey":None,"mtuKey":None,"vpiKey":None,"vciKey":None,"encap":"",
+        "raw":{"Index":1,"Username":"old@isp","Password":"****","PPPPassword":"****"}}
+c1.pppoe_interfaces = lambda: [{"oid":info["oid"],"index":1,"user":"new@isp"}]
+c1.update_pppoe(info,"new@isp","",None,None,None,None)
+assert "Password" not in sent and "PPPPassword" not in sent, sent
+sent.clear(); c1.update_pppoe(info,"new@isp","****",None,None,None,None)
+assert "Password" not in sent, sent
+sent.clear(); c1.update_pppoe(info,"new@isp","realpw",None,None,None,None)
+assert sent["Password"] == "realpw", sent
+# 2: probe winners cached (no 17-OID sweep every refresh)
+assert S._PROBE_CACHE, "probe cache empty"
+# 7: QoS clone strips other device MAC/IP, wrong saved rate rolls back
+c7 = S.ZyxelClient("192.168.1.1"); writes = []
+q_t = {"Index":0,"Name":"Default","RateLimit":0,"Priority":1,"Interface":"LAN",
+       "DestMACAddress":"11:22:33:44:55:66","SourceIP":"192.168.1.99"}
+cl_t = {"Index":0,"Name":"DefaultC","DestMACAddress":"11:22:33:44:55:66",
+        "SourceMACAddress":"11:22:33:44:55:66","DestIP":"192.168.1.99","QueueIndex":0}
+state7 = {"queues":[dict(q_t)],"classes":[dict(cl_t)],"bad_rate":True}
+def probe7():
+    return {"queueOid":"qos_queue","classOid":"qos_classifier",
+            "queues":state7["queues"],"classes":state7["classes"]}
+def write7(method,oid,idx,data):
+    writes.append((method,oid,idx,dict(data)))
+    if method=="POST" and oid=="qos_queue":
+        q=dict(data); q["Index"]=5
+        if state7["bad_rate"]: q["RateLimit"]=999
+        state7["queues"].append(q)
+    if method=="POST" and oid=="qos_classifier":
+        cl=dict(data); cl["Index"]=6; state7["classes"].append(cl)
+    if method=="DELETE" and oid=="qos_queue":
+        state7["queues"]=[q for q in state7["queues"] if q["Index"]!=idx]
+    if method=="DELETE" and oid=="qos_classifier":
+        state7["classes"]=[q for q in state7["classes"] if q["Index"]!=idx]
+    return {"result":"ZCFG_SUCCESS"}
+c7._probe_qos = probe7; c7.dal_write = write7
+try:
+    c7.set_limit("AA:BB:CC:DD:EE:FF","192.168.1.5",10,0); assert False
+except S.RouterError: pass
+qpost = [w[3] for w in writes if w[0]=="POST" and w[1]=="qos_queue"][0]
+assert qpost["DestMACAddress"]=="" and qpost["SourceIP"]=="", qpost  # stripped
+assert not any(q["Name"].startswith("RouterQ-") for q in state7["queues"]), state7  # rolled back
+state7["bad_rate"]=False; writes.clear()
+c7.set_limit("AA:BB:CC:DD:EE:FF","192.168.1.5",10,0)
+cpost = [w[3] for w in writes if w[0]=="POST" and w[1]=="qos_classifier"][0]
+assert cpost["DestMACAddress"]=="AA:BB:CC:DD:EE:FF" and cpost["SourceMACAddress"]=="", cpost
+assert cpost["DestIP"] in ("","192.168.1.5"), cpost
+# 3+6: background never logs in over the manual session; LAN warning present
+src = open(S.__file__,encoding="utf-8").read()
+if "def poll_loop" in src:
+    seg = src.split("def poll_loop")[1].split("\nAPP =")[0]
+    assert ".login(" not in seg and ".logout(" not in seg, seg
+    assert "شبكة موثوقة" in src
+print("PONYTAIL MUST-FIX TESTS PASSED")
 print("ALL MOCK TESTS PASSED")
