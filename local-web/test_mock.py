@@ -189,7 +189,7 @@ for kind, want in (("busy",2),("unknown",1)):
         calls[0] += 1; e = S.RouterError(kind)
         if kind=="busy": e.busy = True
         raise e
-    c4._login_once = fake_once; c4.logout = lambda: None
+    c4._login_once = fake_once; c4.logout = lambda force=False: None
     try: c4.login("admin","x"); assert False
     except S.RouterError: pass
     assert calls[0] == want, (kind,calls)
@@ -281,4 +281,20 @@ except S.RouterError: pass
 info["index"]=1; info["raw"]={"Index":1,"SSID":"Old","Extra":"x"}
 c.update_wifi(info,"New","")
 assert sent["data"]=={"Index":1,"SSID":"New"}, sent
+# 401 stale session: clear + retry once; second 401 stops with friendly Arabic
+for fails, want_calls in ((1,2),(2,2)):
+    c8=S.ZyxelClient("192.168.1.1"); calls=[0]; forced=[0]
+    def once401(u,p,fails=fails,calls=calls):
+        calls[0]+=1
+        if calls[0]<=fails:
+            e=S.RouterError("HTTP 401 من الراوتر"); e.code=401; raise e
+    c8._login_once=once401
+    c8.logout=lambda force=False: forced.__setitem__(0,forced[0]+bool(force))
+    if fails==1:
+        c8.login("admin","x"); assert calls[0]==2 and forced[0]==1,(calls,forced)
+    else:
+        try: c8.login("admin","x"); assert False
+        except S.RouterError as e:
+            assert "اقفل أي صفحة راوتر" in str(e) and "401" not in str(e), e
+        assert calls[0]==2 and forced[0]==1,(calls,forced)  # stops, no loop
 print("PONYTAIL 1-5 TESTS PASSED")

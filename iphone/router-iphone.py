@@ -281,7 +281,7 @@ class ZyxelClient:
             with self.opener.open(req, timeout=timeout) as r:
                 return r.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
-            raise RouterError(f"HTTP {e.code} من الراوتر")
+            err = RouterError(f"HTTP {e.code} من الراوتر"); err.code = e.code; raise err
 
     def _encrypt(self, plain):
         iv = secrets.token_bytes(32)
@@ -307,8 +307,11 @@ class ZyxelClient:
                 return
             except RouterError as e:
                 last = e
-                if getattr(e, "busy", False) and attempt < 1:
-                    self.logout(); time.sleep(0.8); continue
+                # 401 = stale/busy sole session after iOS suspend: clear it, retry ONCE fresh keys
+                if (getattr(e, "busy", False) or getattr(e, "code", None) == 401) and attempt < 1:
+                    self.logout(force=True); time.sleep(0.8); continue
+                if getattr(e, "code", None) == 401:
+                    raise RouterError("الراوتر رفض الدخول، اقفل أي صفحة راوتر مفتوحة وحاول مرة كمان")
                 raise
         raise last
 
@@ -320,6 +323,9 @@ class ZyxelClient:
         self.cookies.clear(); self.session_key = None; self.aes_key = None
         try:
             key_resp = json.loads(self.send("/getRSAPublickKey", "GET"))
+        except RouterError as e:
+            if getattr(e, "code", None) == 401: raise  # let login() clear session + retry once
+            raise RouterError("تعذر بدء تسجيل الدخول مع الراوتر. تأكد من العنوان والشبكة.")
         except Exception:
             raise RouterError("تعذر بدء تسجيل الدخول مع الراوتر. تأكد من العنوان والشبكة.")
         pem = re.sub(r"-----BEGIN (RSA )?PUBLIC KEY-----|-----END (RSA )?PUBLIC KEY-----|\s",
@@ -359,9 +365,9 @@ class ZyxelClient:
             raise RouterError("اسم المستخدم أو كلمة المرور غير صحيحة.")
         raise RouterError("رفض الراوتر تسجيل الدخول لسبب غير واضح، وليس بالضرورة كلمة المرور.")
 
-    def logout(self):
-        if self.session_key:
-            try: self.send(f"/cgi-bin/UserLogout?sessionkey={self.session_key}", "POST")
+    def logout(self, force=False):
+        if self.session_key or force:  # force: clear a stale router session we lost the key to
+            try: self.send(f"/cgi-bin/UserLogout?sessionkey={self.session_key or ''}", "POST")
             except Exception: pass
         self.session_key = None; self.aes_key = None; self.cookies.clear()
 
