@@ -253,6 +253,8 @@ def _name_of(h):
          "X_ZYXEL_SrvName","LowerLayers","X_ZYXEL_Type","Type","X_ZYXEL_Ifname","IfName")).lower()
 
 _PROBE_CACHE = {}  # host -> {"dev": oid|None, "wan": oid|None}; probe once per run
+_LOGIN_COOLDOWN = {"until": 0.0}  # auto-login backoff: repeated failures lock the router account
+LAST_LOGIN_STEPS = []  # step names only, for diagnostic (never values/passwords)
 
 class ZyxelClient:
     def __init__(self, host, https=False):
@@ -276,12 +278,16 @@ class ZyxelClient:
             data=body.encode() if body else None,
             headers={"Accept": "application/json, text/plain, */*",
                      "Content-Type": "application/json",
+                     "Referer": self.base + "/", "User-Agent": "Mozilla/5.0",
                      **({"CSRFToken": self.session_key} if self.session_key else {})})
         try:
             with self.opener.open(req, timeout=timeout) as r:
                 return r.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
-            err = RouterError(f"HTTP {e.code} من الراوتر"); err.code = e.code; raise err
+            err = RouterError(f"HTTP {e.code} من الراوتر"); err.code = e.code
+            try: err.body = e.read().decode("utf-8", "replace")[:500]
+            except Exception: err.body = ""
+            raise err
 
     def _encrypt(self, plain):
         iv = secrets.token_bytes(32)
@@ -297,33 +303,43 @@ class ZyxelClient:
         if o.get("sessionkey"): self.session_key = o["sessionkey"]
         return o
 
-    def login(self, user, password):
+    def login(self, user, password, auto=False):
+        if auto and time.time() < _LOGIN_COOLDOWN["until"]:
+            mins = max(1, int((_LOGIN_COOLDOWN["until"] - time.time()) // 60) + 1)
+            raise RouterError(f"الراوتر موقف الدخول مؤقتًا بعد محاولات فاشلة. استنى حوالي {mins} دقيقة وما تحاولش تاني دلوقتي.")
         if self.session_key: self.logout()  # never stack sessions on the router
-        last = None
-        for attempt in range(2):  # one retry, busy-session only (lockout guard)
+        for attempt in range(3):  # 3 tries, fresh keys each; stop on explicit lock/wrong-pass
             try:
                 self._login_once(user.strip(), password.strip("\r\n"))
                 self.user, self.password = user.strip(), password.strip("\r\n")
+                _LOGIN_COOLDOWN["until"] = 0.0
                 return
             except RouterError as e:
-                last = e
-                # 401 = stale/busy sole session after iOS suspend: clear it, retry ONCE fresh keys
-                if (getattr(e, "busy", False) or getattr(e, "code", None) == 401) and attempt < 1:
-                    self.logout(force=True); time.sleep(0.8); continue
-                if getattr(e, "code", None) == 401:
-                    raise RouterError("الراوتر رفض الدخول، اقفل أي صفحة راوتر مفتوحة وحاول مرة كمان")
+                body = (getattr(e, "body", "") or "").lower()
+                locked = any(x in body for x in ("lock", "captcha", "too many", "try again later"))
+                busy = getattr(e, "busy", False) or any(
+                    x in body for x in ("already", "logged in", "another user", "session"))
+                wrong = any(x in body for x in ("wrong password", "invalid password", "incorrect"))
+                if (busy or getattr(e, "code", None) == 401) and not locked and not wrong and attempt < 2:
+                    self.logout(force=True); time.sleep(2 + attempt * 3); continue
+                if locked or getattr(e, "code", None) == 401:
+                    _LOGIN_COOLDOWN["until"] = time.time() + 300  # 5 min: stop hammering
+                    raise RouterError("الراوتر رفض الدخول: غالبًا قفل مؤقت بعد محاولات كتير أو جلسة قديمة معلقة. "
+                                      "استنى 5 دقائق من غير ما تحاول، اقفل أي صفحة راوتر مفتوحة، وبعدين حاول مرة واحدة بس. "
+                                      "لو لسه رافض، جرّب كلمة المرور في صفحة الراوتر نفسها للتأكد منها.")
                 raise
-        raise last
-
     def relogin(self):
         if not self.user: raise RouterError("سجّل الدخول أولًا.")
-        self.logout(); self.login(self.user, self.password)
+        self.logout(); self.login(self.user, self.password, auto=True)
 
     def _login_once(self, user, password):
+        LAST_LOGIN_STEPS.clear()
         self.cookies.clear(); self.session_key = None; self.aes_key = None
         try:
             key_resp = json.loads(self.send("/getRSAPublickKey", "GET"))
+            LAST_LOGIN_STEPS.append("rsa-key:ok")
         except RouterError as e:
+            LAST_LOGIN_STEPS.append(f"rsa-key:http-{getattr(e,'code','?')}")
             if getattr(e, "code", None) == 401: raise  # let login() clear session + retry once
             raise RouterError("تعذر بدء تسجيل الدخول مع الراوتر. تأكد من العنوان والشبكة.")
         except Exception:
@@ -339,7 +355,12 @@ class ZyxelClient:
         payload = self._encrypt(plain)
         payload["key"] = base64.b64encode(rsa_encrypt(
             n, e, base64.b64encode(self.aes_key))).decode()
-        raw = self.send("/UserLogin", "POST", json.dumps(payload))
+        try:
+            raw = self.send("/UserLogin", "POST", json.dumps(payload))
+            LAST_LOGIN_STEPS.append("userlogin:ok")
+        except RouterError as e:
+            LAST_LOGIN_STEPS.append(f"userlogin:http-{getattr(e,'code','?')}")
+            raise
         try:
             res = self._decrypt_maybe(raw)
             if not isinstance(res, dict): raise ValueError("not an object")
@@ -351,6 +372,7 @@ class ZyxelClient:
                 raise RouterError("وصل رد غير مفهوم من الراوتر أثناء تسجيل الدخول. حاول مرة أخرى.")
             err.busy = True; raise err
         result = str(res.get("result", ""))
+        LAST_LOGIN_STEPS.append("userlogin-result:" + (result[:40] or "empty"))
         if "SUCCESS" in result.upper() or self.session_key:
             if not self.session_key:
                 raise RouterError("قبل الراوتر الدخول لكنه لم يُنشئ جلسة. حاول مرة أخرى.")
@@ -366,9 +388,11 @@ class ZyxelClient:
         raise RouterError("رفض الراوتر تسجيل الدخول لسبب غير واضح، وليس بالضرورة كلمة المرور.")
 
     def logout(self, force=False):
-        if self.session_key or force:  # force: clear a stale router session we lost the key to
-            try: self.send(f"/cgi-bin/UserLogout?sessionkey={self.session_key or ''}", "POST")
-            except Exception: pass
+        if self.session_key or force:
+            for path in (f"/cgi-bin/UserLogout?sessionkey={self.session_key or ''}",
+                         "/UserLogout"):
+                try: self.send(path, "POST"); break
+                except Exception: pass
         self.session_key = None; self.aes_key = None; self.cookies.clear()
 
     _STALE = ("SESSION","LOGIN","AUTH","TIMEOUT","EXPIRE","NOT_LOGIN","NO_LOGIN")
@@ -493,7 +517,7 @@ class ZyxelClient:
             "الراوتر لا يرسل عدّادات استهلاك في هذا الفيرموير."
         if self.pppoe_diag: diag.append(self.pppoe_diag)
         if self.wifi_diag: diag.append(self.wifi_diag)
-        self.diag = "\n".join(diag)
+        self.diag = "\n".join(["login-steps=" + ",".join(LAST_LOGIN_STEPS)] + diag)
         for d in by_mac.values():
             if not d["name"]: d["name"] = "جهاز غير معروف"
         return list(by_mac.values())
@@ -1210,7 +1234,7 @@ class Handler(BaseHTTPRequestHandler):
                 for old in APP.sessions.values():
                     if old["host"] == sv["host"]: return old
                 try:
-                    c = ZyxelClient(sv["host"]); c.login(sv["user"], sv["pass"])
+                    c = ZyxelClient(sv["host"]); c.login(sv["user"], sv["pass"], auto=True)
                     APP.new_session(c, sv["host"], sv["user"], sv["pass"])
                     return list(APP.sessions.values())[-1]
                 except Exception: pass
@@ -1220,7 +1244,7 @@ class Handler(BaseHTTPRequestHandler):
         """Reuse the live router session; re-login only if it went stale.
         No auto-logout: Abdo ends the session with the logout button."""
         c = s["client"]
-        if not c.session_key: c.login(s["user"], s["pass"])
+        if not c.session_key: c.login(s["user"], s["pass"], auto=True)
         return fn(c)
     def do_GET(self):
         if self.path == "/":
@@ -1293,7 +1317,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/saved-login":
             sv = load_saved_login()
             if not sv: return self._json(404, {"error": "لا توجد بيانات دخول محفوظة."})
-            data = {"host": sv["host"], "user": sv["user"], "pass": sv["pass"]}
+            data = {"host": sv["host"], "user": sv["user"], "pass": sv["pass"], "_auto": True}
             self.path = "/api/login"
         if self.path == "/api/login":
             host = str(data.get("host", "")).strip()
@@ -1303,7 +1327,7 @@ class Handler(BaseHTTPRequestHandler):
                     old["client"].logout(); APP.sessions.pop(tok, None)
             c = ZyxelClient(host, https=bool(data.get("https")))
             try:
-                c.login(str(data.get("user", "")), str(data.get("pass", "")))
+                c.login(str(data.get("user", "")), str(data.get("pass", "")), auto=bool(data.get("_auto")))
                 model = ""
                 try:
                     st = c.status()
