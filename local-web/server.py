@@ -1002,10 +1002,10 @@ h1{font-size:34px;font-weight:800;line-height:1.2;margin:10px 0 4px;color:var(--
 .enter .card:nth-child(2){animation-delay:.06s}.enter .card:nth-child(3){animation-delay:.12s}
 .enter .card:nth-child(4){animation-delay:.18s}.enter .card:nth-child(5){animation-delay:.24s}
 .enter .card:nth-child(n+6){animation-delay:.3s}
-.hero{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:28px 22px;flex-wrap:wrap;color:#ffffff;border:1px solid var(--line);background:#101010}
-.hero .num{font-size:52px;font-weight:800;font-variant-numeric:tabular-nums;line-height:.95;min-width:56px;text-align:center;color:#2fbf9b}
-.hero>div:nth-child(2){flex:none;min-width:128px}.hero .lbl{font-size:17px;white-space:nowrap;font-weight:800;line-height:1.45}
-.hero .meta2{color:#a8a8a8;font-size:14px;line-height:1.8;margin-top:4px}
+.hero{display:flex;align-items:center;gap:14px;padding:16px 18px;color:#ffffff;border:1px solid var(--line);background:#101010}
+.hero .txt{flex:1;min-width:0;text-align:right}.hero .ssid{font-size:24px;font-weight:800;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hero .meta2{color:#a8a8a8;font-size:13px;font-weight:600;line-height:1.7;margin-top:2px}
+.hero .rviz{width:56px;height:56px;margin:0}
 .badge{display:inline-block;background:var(--gold-dim);color:#2fbf9b;border-radius:999px;padding:0 10px;font-size:12px;font-weight:700;margin-inline-start:8px;vertical-align:2px}
 button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 label{display:block;color:var(--muted);font-size:13px;font-weight:700;margin:16px 0 7px}
@@ -1063,24 +1063,20 @@ nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentCol
 <label>كلمة المرور</label><input id="pass" type="password" autocomplete="current-password">
 <div class="err" id="loginErr"></div><button onclick="login()">دخول</button></div></section>
 
-<section id="main" class="hide"><div class="dev"><h1 id="title">Router</h1></div><div class="sub" id="status"></div>
+<section id="main" class="hide"><div class="err" id="status"></div>
 <div id="tab-devices"></div>
 <div id="tab-wifi" class="hide">
  <div class="card"><div class="name">الواي فاي والراوتر</div>
  <div id="wifiBox"><div class="sub">جارٍ قراءة شبكات الواي فاي…</div></div>
- <button class="danger" onclick="rebootRouter()">إعادة تشغيل الراوتر</button>
- <div class="sub">إعادة التشغيل بتقطع النت حوالي دقيقة والإعدادات بتفضل زي ما هي.</div>
  <div class="err" id="wifiMsg"></div></div>
 </div>
 <div id="tab-blocked" class="hide"></div>
 <div id="tab-settings" class="hide">
-  <div class="card"><div class="name">حساب WE</div>
- <button class="ghost" onclick="window.open('https://my.te.eg','_blank')">افتح حسابي في WE لمعرفة المتبقي</button>
- <button class="ghost" onclick="window.open('https://my.te.eg','_blank')">تجديد الباقة أو شحن سعة إضافية من WE</button>
- <div class="sub">المتبقي والتجديد والدفع من موقع WE الرسمي بس.</div></div>
  <div class="card"><div class="name">الإعدادات</div>
  <button class="ghost" onclick="window.open('http://'+($('host').value||'192.168.1.1'),'_blank')">فتح صفحة الراوتر</button>
  <button class="ghost" onclick="copyDiag()">نسخ التشخيص</button>
+ <button class="danger" onclick="rebootRouter()">إعادة تشغيل الراوتر</button>
+ <div class="sub">إعادة التشغيل بتقطع النت حوالي دقيقة والإعدادات بتفضل زي ما هي.</div>
  <button class="danger" onclick="logout()">تسجيل الخروج</button>
  <div class="err" id="setMsg"></div></div>
  <div class="card"><details class="wmore" style="margin:0;border:0;padding:0" ontoggle="if(this.open)loadPppoe()"><summary>تغيير اسم مستخدم وكلمة مرور PPPoE</summary><div id="tab-pppoe"></div></details></div></div>
@@ -1109,10 +1105,10 @@ function enter(j){$('splash').classList.add('hide');$('login').classList.add('hi
 async function login(){$('loginErr').textContent='جارٍ الدخول…';
  try{const j=await api('/api/login',{host:$('host').value,user:$('user').value,pass:$('pass').value});
  $('pass').value='';$('splash').classList.add('hide');$('login').classList.add('hide');$('main').classList.remove('hide');
- $('nav').classList.remove('hide');$('title').textContent=j.model||'Router';refresh()}
+ $('nav').classList.remove('hide');refresh()}
  catch(e){$('loginErr').textContent=e.message}}
 async function refresh(){try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
- $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';BLOCKED=j.blocked||[];LINE=j.line||{};renderDevices();renderBlocked();
+ $('status').textContent='';BLOCKED=j.blocked||[];LINE=j.line||{};renderDevices();renderBlocked();
  try{localStorage.setItem('router-known',JSON.stringify(DEV.map(d=>d.mac)));if(!KNOWN)KNOWN=new Set(DEV.map(d=>d.mac))}catch(e){}}
  catch(e){$('status').textContent=e.message}}
 let LIM={},ST={};try{LIM=JSON.parse(localStorage.getItem('router-limits')||'{}')}catch(e){}
@@ -1128,9 +1124,9 @@ function sigText(d){let s='';
  return s}
 function rate(v){const n=+v;if(!isFinite(n)||n<=0)return'';return '<bdi dir="ltr">'+(n>=1000?(n/1000).toFixed(1):n)+' Mbps</bdi>'}
 function renderDevices(){const on=DEV.filter(d=>d.active).length;
- const lineBits=[LINE.ssid?'شبكة '+esc(LINE.ssid):'',rate(LINE.down)?'تنزيل الخط '+rate(LINE.down):'',rate(LINE.up)?'رفع الخط '+rate(LINE.up):''].filter(Boolean).join(' · ');
- const hero=`<div class="card hero"><div class="num">${on}</div><div><div class="lbl">جهاز متصل الآن</div>
- <div class="meta2">${BLOCKED.length} محظور${lineBits?' · '+lineBits:''}</div></div><svg class="rviz" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg></div>`;
+ const lineBits=[rate(LINE.down)?'تنزيل الخط '+rate(LINE.down):'',rate(LINE.up)?'رفع الخط '+rate(LINE.up):''].filter(Boolean).join(' · ');
+ const hero=`<div class="card hero"><div class="txt"><div class="ssid">${esc(LINE.ssid||'الشبكة')}</div>
+ <div class="meta2">${on} جهاز متصل الآن · ${BLOCKED.length} محظور${lineBits?' · '+lineBits:''}</div></div><svg class="rviz" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg></div>`;
  $('tab-devices').innerHTML=hero+DEV.map((d,i)=>{const s=limState(d);
  return `<div class="card devcard">
  <div class="dev"><div><div class="name"><span class="dot ${d.active?'on':''}"></span>${esc(NAMES[d.mac]||d.name)}${KNOWN&&!KNOWN.has(d.mac)?'<span class="badge">جديد</span>':''}</div>
@@ -1213,10 +1209,10 @@ async function saveWifi(i){let warn='تغيير الواي فاي هيفصل ك�
   $('wifiMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>';loadWifi()}
  catch(e){$('wifiMsg').textContent=e.message}}
 async function rebootRouter(){if(!confirm('إعادة تشغيل الراوتر؟ النت هيقطع حوالي دقيقة.'))return;
- $('wifiMsg').textContent='جارٍ إرسال أمر إعادة التشغيل…';
+ $('setMsg').textContent='جارٍ إرسال أمر إعادة التشغيل…';
  try{await api('/api/reboot',{confirm:true});
-  $('wifiMsg').innerHTML='<span class="ok">اترسل الأمر. لو النت ما قطعش خلال دقيقة يبقى الراوتر ما نفذش، جرّب من صفحة الراوتر.</span>'}
- catch(e){$('wifiMsg').textContent=e.message}}
+  $('setMsg').innerHTML='<span class="ok">اترسل الأمر. لو النت ما قطعش خلال دقيقة يبقى الراوتر ما نفذش، جرّب من صفحة الراوتر.</span>'}
+ catch(e){$('setMsg').textContent=e.message}}
 let SCROLL={},CUR='devices';
 function moveInd(){const b=document.querySelector('nav button.act'),i=$('navInd');if(!b||!i)return;
  i.style.width=(b.offsetWidth-28)+'px';
