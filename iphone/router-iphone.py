@@ -787,39 +787,40 @@ UI = r"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Router</title><style>
 /* Hallmark/awesome-design-md taste: true-black, mint, bordered panels, big Arabic */
-:root{--bg:#000;--card:#101010;--elev:#161616;--line:#262626;--text:#fff;--muted:#a8a8a8;--mint:#2fbf9b;--red:#ff8a80;--font:-apple-system,'Segoe UI',Tahoma,sans-serif}
-*{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:17px;line-height:1.55}
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
+:root{--bg:#000;--card:#101010;--elev:#161616;--line:#262626;--text:#fff;--muted:#a8a8a8;--mint:#2fbf9b;--red:#ff8a80;--font:'Cairo','SF Arabic',-apple-system,'Noto Kufi Arabic','Segoe UI',Tahoma,sans-serif}
+*{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:17px;line-height:1.7;font-weight:400;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 .wrap{max-width:560px;margin:auto;padding:20px 16px 104px}
-h1{font-size:30px;margin:8px 0 2px;letter-spacing:-.5px}.sub{color:var(--muted);font-size:15px;margin-bottom:18px}
+h1{font-size:32px;font-weight:800;line-height:1.25;margin:8px 0 2px;letter-spacing:0}.sub{color:var(--muted);font-size:15px;margin-bottom:18px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin:14px 0}
 .hero{display:flex;align-items:center;gap:16px;border-color:#1d3a32}
-.hero .num{font-size:52px;font-weight:800;color:var(--mint);line-height:1;min-width:64px;text-align:center}
+.hero .num{font-size:52px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--mint);line-height:1;min-width:64px;text-align:center}
 .hero .lbl{font-size:19px;font-weight:700}.hero .meta2{color:var(--muted);font-size:14px;margin-top:2px}
 .badge{display:inline-block;background:#123a30;color:var(--mint);border:1px solid #1d5a4a;border-radius:999px;padding:1px 10px;font-size:12px;font-weight:700;margin-inline-start:8px;vertical-align:2px}
 button:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 nav svg{width:21px;height:21px;display:block;margin:0 auto 3px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-label{display:block;color:#a8a8a8;font-size:13px;margin:12px 0 6px}
-input{width:100%;background:#1a1a1a;border:1px solid #2a2a2a;color:#fff;border-radius:12px;padding:13px;font-size:16px}
-button{background:#2fbf9b;color:#00150f;border:0;border-radius:12px;padding:13px 18px;font-size:16px;font-weight:700;width:100%;margin-top:16px}
+label{display:block;color:#a8a8a8;font-size:14px;font-weight:600;margin:12px 0 6px}
+input{font:inherit;font-weight:600;width:100%;background:#1a1a1a;border:1px solid #2a2a2a;color:#fff;border-radius:12px;padding:13px;font-size:16px}
+button{font:inherit;background:#2fbf9b;color:#00150f;border:0;border-radius:12px;padding:13px 18px;font-size:16px;font-weight:700;width:100%;margin-top:16px}
 button.ghost{background:#1a1a1a;color:#fff;border:1px solid #2a2a2a}
 button.danger{background:#3a1414;color:#ff8a80}
 button.small{width:auto;padding:8px 14px;font-size:14px;margin:0}
 .err{color:#ff8a80;min-height:20px;font-size:14px}.ok{color:#2fbf9b}
 .dev{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
-.name{font-weight:700;font-size:17px}.meta{color:#a8a8a8;font-size:13px;direction:ltr;text-align:right}
+.name{font-weight:700;font-size:18px;line-height:1.4}.meta{color:#a8a8a8;font-size:13px;font-weight:400;direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#555;margin-left:6px}
-.dot.on{background:#2fbf9b}.gb{font-size:15px;margin-top:8px}.gb b{color:#2fbf9b}
+.dot.on{background:#2fbf9b}.gb{font-size:15px;margin-top:8px;font-variant-numeric:tabular-nums}.gb b{color:#2fbf9b}
 .row{display:flex;gap:8px;align-items:center;margin-top:12px}.row span{color:#a8a8a8;font-size:13px;min-width:74px}
 input[type=range]{flex:1;accent-color:#2fbf9b;padding:0}
 nav{position:fixed;bottom:0;left:0;right:0;background:#0a0a0a;border-top:1px solid #222;display:flex}
-nav button{flex:1;background:none;color:#a8a8a8;border-radius:0;margin:0;padding:14px 4px calc(14px + env(safe-area-inset-bottom));font-size:14px}
+nav button{flex:1;background:none;color:#a8a8a8;border-radius:0;margin:0;padding:14px 4px calc(14px + env(safe-area-inset-bottom));font-size:13px;font-weight:600;line-height:1.3}
 nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#a8a8a8;font-size:12px;direction:ltr;text-align:left}
 
 .donutWrap{display:flex;align-items:center;gap:16px}.donut{position:relative;flex:none}
 .donut .ctr{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-.donut .ctr b{font-size:20px}.donut .ctr span{color:var(--muted);font-size:11px}
-.qgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.qgrid .card{margin:0;text-align:center}
-.qgrid .donutWrap{flex-direction:column;gap:8px}
+.donut .ctr b{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2}.donut .ctr span{color:var(--muted);font-size:12px;font-weight:600}
+.qgrid{display:grid;grid-template-columns:1fr;gap:12px}.qgrid .card{margin:0}
+.qgrid .donutWrap{flex-direction:row;gap:16px}
 .qin{display:flex;gap:8px;align-items:center;margin-top:10px}.qin input{padding:9px;font-size:14px}
 .qin span{color:var(--muted);font-size:13px;white-space:nowrap}
 </style></head><body><div class="wrap">
