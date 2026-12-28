@@ -302,9 +302,7 @@ print("ALL MOCK TESTS PASSED")
 
 # --- Ponytail must-fix 1-5 (quota/wifi/reboot) ---
 src=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"router-iphone.py"),encoding="utf-8").read()
-assert src.count("(QUOTA.total-customSum)") == 2 and "(remaining-customSum)" not in src  # 1 share from total
-assert "/iphone/i.test(d.name)" in src and "مستثنى تلقائيًا" in src  # 2 self exempt
-assert "pendingUnblock=Object.keys(QUOTA.cutBlocked" in src  # 3 renewal unblocks auto-cut only
+assert "تقسيم الجيجات" not in src and "الاستهلاك" not in src and "QUOTA" not in src  # quota/usage removed
 assert "لو النت ما قطعش خلال دقيقة يبقى الراوتر ما نفذش" in src  # 4 honest reboot
 # 5 wifi: no router index -> refuse; minimal payload only
 c=S.ZyxelClient("192.168.1.1"); sent={}
@@ -333,6 +331,13 @@ for fails, want_calls in ((1,2),(3,3)):
         except S.RouterError as e:
             assert "اقفل أي صفحة راوتر" in str(e) and "401" not in str(e), e
         assert calls[0]==3 and forced[0]==2,(calls,forced)  # 3 tries then stops
+# RouterChef controls: max devices / hide / enable, verified payload
+c9=S.ZyxelClient("192.168.1.1"); sent9={}
+c9.dal_write=lambda m,oid,idx,data: sent9.update(data=data)
+c9.wifi_networks=lambda:[{"oid":"wlan","index":1,"ssid":"New","security":"WPA2-Personal","maxDev":10,"hidden":True,"enabled":False}]
+info9={"oid":"wlan","index":1,"raw":{"Index":1,"SSID":"Old","MaxAssociatedDevices":32,"wlHide":False,"wlEnable":True},"ssidKey":"SSID","passKey":None}
+c9.update_wifi(info9,"New","",None,10,True,False)
+assert sent9["data"]=={"Index":1,"SSID":"New","MaxAssociatedDevices":10,"wlHide":True,"wlEnable":False}, sent9
 print("PONYTAIL 1-5 TESTS PASSED")
 
 # login cooldown: auto-login blocked after 401 lock, no hammering

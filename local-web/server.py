@@ -792,7 +792,7 @@ class ZyxelClient:
                  "Device.WiFi.AccessPoint","wlan_config","wireless","ssid")
     def wifi_networks(self):
         out = []; diag = []; seen = set()
-        for oid in self.WIFI_OIDS + ("reboot","restart","device_info",
+        for oid in self.WIFI_OIDS + ("dns","dhcp","lan","reboot","restart","device_info",
                                      "BasicInformation","SysInfo"):
             try:
                 res = self.dal_get(oid, timeout=3, retry=False)
@@ -822,13 +822,15 @@ class ZyxelClient:
                         "raw": o, "ssid": str(o[sk]), "ssidKey": sk,
                         "passKey": pk, "passInSecurity": bool(pk and sec and pk in sec),
                         "band": band, "security": str(o.get("SecurityMode","")),
-                        "maxDev": o.get("MaxAssociatedDevices")})
+                        "maxDev": o.get("MaxAssociatedDevices"),
+                        "enabled": _bool_field(o, ["wlEnable"]),
+                        "hidden": _bool_field(o, ["wlHide"])})
             except Exception as ex:
                 diag.append(f"wifi oid={oid} error={type(ex).__name__}")
         self.wifi_diag = "\n".join(diag)
         return out
 
-    def update_wifi(self, info, ssid, password, security=None):
+    def update_wifi(self, info, ssid, password, security=None, max_dev=None, hide=None, enable=None):
         if not info.get("raw") or not info.get("ssidKey"):
             raise RouterError("لم يتم التعرف على إعدادات الواي فاي في هذا الراوتر. انسخ التشخيص من الإعدادات وابعهته.")
         ssid = (ssid or "").strip()
@@ -863,6 +865,18 @@ class ZyxelClient:
                 o["SecurityMode"] = want_sec
             else:
                 want_sec = None
+        # RouterChef-style controls, only fields this firmware exposed.
+        if max_dev is not None:
+            if "MaxAssociatedDevices" not in info["raw"]:
+                raise RouterError("أقصى عدد أجهزة غير معروف في هذا الراوتر.")
+            if not (1 <= int(max_dev) <= 64):
+                raise RouterError("أقصى عدد أجهزة من 1 إلى 64.")
+            o["MaxAssociatedDevices"] = int(max_dev)
+        for val, key in ((hide, "wlHide"), (enable, "wlEnable")):
+            if val is not None:
+                if key not in info["raw"]:
+                    raise RouterError("إعداد الشبكة ده غير معروف في هذا الراوتر.")
+                o[key] = bool(val)
         self.dal_write("PUT", info["oid"], info["index"], o)
         for chk in self.wifi_networks():
             if chk["oid"] == info["oid"] and chk["index"] == info["index"]:
@@ -874,6 +888,12 @@ class ZyxelClient:
                     if not ok:
                         raise RouterError("الراوتر ما طبّقش وضع الأمان المطلوب (لسه " +
                             (chk.get("security") or "غير معروف") + "). جرّب من صفحة الراوتر.")
+                if max_dev is not None and str(chk.get("maxDev")) != str(int(max_dev)):
+                    raise RouterError("الراوتر ما طبّقش أقصى عدد أجهزة. تحقق من صفحة الراوتر.")
+                if hide is not None and chk.get("hidden") is not bool(hide):
+                    raise RouterError("الراوتر ما طبّقش إخفاء الشبكة. تحقق من صفحة الراوتر.")
+                if enable is not None and chk.get("enabled") is not bool(enable):
+                    raise RouterError("الراوتر ما طبّقش تشغيل/إيقاف الشبكة. تحقق من صفحة الراوتر.")
                 return
         raise RouterError("تعذر التحقق من الحفظ. تحقق من صفحة الراوتر.")
 
@@ -1019,6 +1039,7 @@ button.ghost{background:#161616;color:#ffffff;border:1px solid var(--line2)}
 button.ghost:hover{border-color:var(--gold);opacity:1}
 button.danger{background:var(--red-dim);color:var(--red);border-color:transparent}
 button.small{width:auto;padding:9px 18px;font-size:14px;margin:0;min-height:44px}
+.secrow{display:flex;gap:8px}.secrow button{flex:1;margin-top:8px}.secrow button.act{background:rgba(47,191,155,.16);border-color:#2fbf9b;color:#2fbf9b}
 .err{color:var(--red);min-height:22px;font-size:14px;line-height:1.7;margin-top:10px}.ok{color:#2fbf9b}
 .dev{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
 .name{font-weight:800;font-size:17px;line-height:1.45;color:var(--navy)}
@@ -1035,12 +1056,6 @@ nav button{flex:1;background:transparent;color:var(--faint);border:0;border-radi
 nav button:hover{color:#ffffff}nav button.act{color:#2fbf9b;background:rgba(47,191,155,.12);font-weight:800}
 nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .hide{display:none}pre{white-space:pre-wrap;color:var(--muted);font-size:12px;direction:ltr;text-align:left}
-.donutWrap{display:flex;align-items:center;gap:18px}.donut{position:relative;flex:none}
-.donut .ctr{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-.donut .ctr b{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2;color:var(--navy)}.donut .ctr span{color:var(--muted);font-size:12px;font-weight:600}
-.qgrid{display:grid;grid-template-columns:1fr;gap:14px}.qgrid .card{margin:0}
-.qin{display:flex;gap:8px;align-items:center;margin-top:12px}.qin input{padding:10px 12px;font-size:14px;border-radius:12px;min-height:46px}
-.qin span{color:var(--muted);font-size:13px;white-space:nowrap}
 .wnet{padding:4px 0 8px}.wmore{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
 .wmore summary{color:var(--muted);font-weight:700;cursor:pointer;padding:10px 0;min-height:44px}
 .wmore .wnet{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
@@ -1074,23 +1089,19 @@ nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentCol
 <button class="small danger" onclick="logout()">خروج</button></div><div class="sub" id="status"></div>
 <div id="tab-devices"></div>
 <div id="tab-blocked" class="hide"></div>
-<div id="tab-usage" class="hide"></div>
 <div id="tab-settings" class="hide">
-  <div class="card"><div class="name">تقسيم الجيجات — المتبقي من WE</div><div class="sub">المتبقي الرسمي بييجي من حسابك في WE، والراوتر مش بيعدّ كل جهاز. افتح حسابك، شوف المتبقي، واكتبه هنا زي ما هو.</div>
- <label>إجمالي الباقة (GB)</label><input id="qTotal" type="number" min="0" step="any" inputmode="decimal">
- <label>المتبقي الرسمي من WE (GB)</label><input id="qUsed" type="number" min="0" step="any" inputmode="decimal">
- <label>يوم التجديد الشهري (1-28، صفر = بدون تصفير تلقائي)</label><input id="qRenew" type="number" min="0" max="28" step="1" inputmode="numeric">
- <label style="display:flex;gap:8px;align-items:center"><input id="qAutoCut" type="checkbox" style="width:auto"> قطع عند إدخال استهلاك يخلّص الحصة (مش عدّ تلقائي)</label>
- <button class="ghost" onclick="window.open('https://my.te.eg','_blank')">افتح حسابي في WE لمعرفة المتبقي</button><button class="ghost" onclick="window.open('https://my.te.eg','_blank')">تجديد الباقة أو شحن سعة إضافية من WE</button><div class="sub">التجديد والدفع بيتموا في موقع WE الرسمي بس، التطبيق مش بيدفع ولا بيخزن كلمة مرور WE.</div><button onclick="saveQuota()">حفظ تقسيم الجيجات</button>
- <div class="sub" id="qMsg">المتبقي بيتقسم بالتساوي على المتصلين، وتقدر تخصص لكل جهاز من تبويب الاستهلاك.</div></div>
  <div class="card"><div class="name">الواي فاي والراوتر</div>
  <div id="wifiBox"><div class="sub">جارٍ قراءة شبكات الواي فاي…</div></div>
  <button class="danger" onclick="rebootRouter()">إعادة تشغيل الراوتر</button>
  <div class="sub">إعادة التشغيل بتقطع النت حوالي دقيقة والإعدادات بتفضل زي ما هي.</div>
  <div class="err" id="wifiMsg"></div></div>
+  <div class="card"><div class="name">حساب WE</div>
+ <button class="ghost" onclick="window.open('https://my.te.eg','_blank')">افتح حسابي في WE لمعرفة المتبقي</button>
+ <button class="ghost" onclick="window.open('https://my.te.eg','_blank')">تجديد الباقة أو شحن سعة إضافية من WE</button>
+ <div class="sub">المتبقي والتجديد والدفع من موقع WE الرسمي بس.</div></div>
  <div class="card"><div class="name">الإعدادات</div>
- <button class="ghost" onclick="copyDiag()">نسخ تشخيص الاستهلاك</button>
- <button class="ghost" onclick="resetLedger()">تصفير دفتر الاستهلاك</button>
+ <button class="ghost" onclick="window.open('http://'+($('host').value||'192.168.1.1'),'_blank')">فتح صفحة الراوتر</button>
+ <button class="ghost" onclick="copyDiag()">نسخ التشخيص</button>
  <button class="danger" onclick="logout()">تسجيل الخروج</button>
  <div class="err" id="setMsg"></div></div>
  <div class="card"><details class="wmore" style="margin:0;border:0;padding:0" ontoggle="if(this.open)loadPppoe()"><summary>تغيير اسم مستخدم وكلمة مرور PPPoE</summary><div id="tab-pppoe"></div></details></div></div>
@@ -1098,7 +1109,6 @@ nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentCol
 <nav id="nav" class="hide" aria-label="أقسام التطبيق"><span class="ind" id="navInd" aria-hidden="true"></span>
 <button data-t="devices" class="act" onclick="tab('devices')"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>الأجهزة</button>
 <button data-t="blocked" onclick="tab('blocked')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.5 5.5l13 13"/></svg>المحظورين</button>
-<button data-t="usage" onclick="tab('usage')"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>الاستهلاك</button>
 <button data-t="settings" onclick="tab('settings')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2"/></svg>الإعدادات</button></nav>
 <script>
 let DEV=[],BLOCKED=[],LINE={},DIAG='',PP=null;
@@ -1111,20 +1121,18 @@ async function api(path,body){let tok='';try{tok=localStorage.getItem('router-to
  if(!r.ok)throw new Error(j.error||'حدث خطأ');return j}
 function showLogin(msg){$('splash').classList.add('hide');$('login').classList.remove('hide');
  if(msg)$('loginErr').textContent=msg}
-function gb(b){if(b<0)return'—';if(b<1048576)return(b/1024).toFixed(0)+' KB';
- if(b<1073741824)return(b/1048576).toFixed(1)+' MB';return(b/1073741824).toFixed(2)+' GB'}
 function enter(j){$('splash').classList.add('hide');$('login').classList.add('hide');
  $('main').classList.remove('hide');$('nav').classList.remove('hide');requestAnimationFrame(moveInd);
  if(j&&j.model)$('title').textContent=j.model;
  let last='devices';try{last=localStorage.getItem('router-tab')||'devices'}catch(e){}
- if(last!=='devices')tab(last);else refresh()}
+ if(['blocked','settings'].includes(last))tab(last);else refresh()}
 async function login(){$('loginErr').textContent='جارٍ الدخول…';
  try{const j=await api('/api/login',{host:$('host').value,user:$('user').value,pass:$('pass').value});
  $('pass').value='';$('splash').classList.add('hide');$('login').classList.add('hide');$('main').classList.remove('hide');
  $('nav').classList.remove('hide');$('title').textContent=j.model||'Router';refresh()}
  catch(e){$('loginErr').textContent=e.message}}
 async function refresh(){try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
- $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';BLOCKED=j.blocked||[];LINE=j.line||{};renderDevices();renderBlocked();renderUsage(j.wan);fillQuotaInputs();checkAutoCut(j.wan);
+ $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';BLOCKED=j.blocked||[];LINE=j.line||{};renderDevices();renderBlocked();
  try{localStorage.setItem('router-known',JSON.stringify(DEV.map(d=>d.mac)));if(!KNOWN)KNOWN=new Set(DEV.map(d=>d.mac))}catch(e){}}
  catch(e){$('status').textContent=e.message}}
 let LIM={},ST={};try{LIM=JSON.parse(localStorage.getItem('router-limits')||'{}')}catch(e){}
@@ -1142,7 +1150,7 @@ function rate(v){const n=+v;if(!isFinite(n)||n<=0)return'';return '<bdi dir="ltr
 function renderDevices(){const on=DEV.filter(d=>d.active).length;
  const lineBits=[LINE.ssid?'شبكة '+esc(LINE.ssid):'',rate(LINE.down)?'تنزيل الخط '+rate(LINE.down):'',rate(LINE.up)?'رفع الخط '+rate(LINE.up):''].filter(Boolean).join(' · ');
  const hero=`<div class="card hero"><div class="num">${on}</div><div><div class="lbl">جهاز متصل الآن</div>
- <div class="meta2">${BLOCKED.length} محظور${lineBits?' · '+lineBits:''}</div>${QUOTA.total?`<div class="gb" style="font-size:20px">لسه <b>${fmtGB(Math.max(0,QUOTA.total-QUOTA.manualUsed))}</b> من ${fmtGB(QUOTA.total)} <span class="badge">من WE</span></div>`:''}</div><svg class="rviz" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg></div>`;
+ <div class="meta2">${BLOCKED.length} محظور${lineBits?' · '+lineBits:''}</div></div><svg class="rviz" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg></div>`;
  $('tab-devices').innerHTML=hero+DEV.map((d,i)=>{const s=limState(d);
  return `<div class="card devcard">
  <div class="dev"><div><div class="name"><span class="dot ${d.active?'on':''}"></span>${esc(NAMES[d.mac]||d.name)}${KNOWN&&!KNOWN.has(d.mac)?'<span class="badge">جديد</span>':''}</div>
@@ -1169,95 +1177,6 @@ async function applyLimit(i,down,up){const d=DEV[i],s=limState(d),btn=$('apply'+
 async function limit(i){const s=limState(DEV[i]);applyLimit(i,s.down,s.up)}
 async function resetLimit(i){const s=limState(DEV[i]);s.down=0;s.up=0;applyLimit(i,0,0)}
 
-let QUOTA={total:0,manualUsed:0,custom:{},manualDev:{},renewDay:0,autoCut:false,exempt:{},period:'',cutBlocked:{},pendingUnblock:[]};
-try{Object.assign(QUOTA,JSON.parse(localStorage.getItem('router-quota')||'{}'))}catch(e){}
-function saveQuotaLS(){try{localStorage.setItem('router-quota',JSON.stringify(QUOTA))}catch(e){}}
-function fillQuotaInputs(){const t=$('qTotal'),u=$('qUsed');if(t)t.value=QUOTA.total||'';if(u)u.value=QUOTA.total?Math.max(0,QUOTA.total-QUOTA.manualUsed):'';
- const r=$('qRenew'),a=$('qAutoCut');if(r)r.value=QUOTA.renewDay||'';if(a)a.checked=!!QUOTA.autoCut}
-function saveQuota(){QUOTA.total=Math.max(0,+$('qTotal').value||0);
- QUOTA.manualUsed=Math.max(0,QUOTA.total-Math.min(QUOTA.total,Math.max(0,+$('qUsed').value||0)));
- QUOTA.renewDay=Math.min(28,Math.max(0,+$('qRenew').value||0));
- const wantCut=$('qAutoCut').checked;
- if(wantCut&&!QUOTA.autoCut&&!confirm('تشغيل القطع؟ أول ما تدخل استهلاك يخلّص حصة جهاز هيتحظر من الراوتر. الراوتر مش بيعدّ لوحده. جهازك الحالي (iPhone) مستثنى تلقائيًا.')){$('qAutoCut').checked=false;return}
- QUOTA.autoCut=wantCut;saveQuotaLS();
- $('qMsg').textContent='اتحفظ. شوف التقسيم والدوائر في تبويب الاستهلاك.';refresh()}
-const QCOLORS=['#2fbf9b','#b07d10','#38618c','#7c5cbf','#d64541','#2fbf9b','#b07d10','#38618c'];
-function donut(pct,color,size,center,sub){const r=42,c=2*Math.PI*r,p=Math.max(0,Math.min(100,pct));
- return `<div class="donut" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}" viewBox="0 0 100 100">
- <circle cx="50" cy="50" r="${r}" fill="none" stroke="#EFECE6" stroke-width="11"/>
- <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="11" stroke-linecap="round"
- stroke-dasharray="${(c*p/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 50 50)"/></svg>
- <div class="ctr"><b>${center}</b><span>${sub}</span></div></div>`}
-function fmtGB(v){return (+v).toFixed(v>=100?0:1)+' GB'}
-function setCustom(i,v){const d=DEV[i];if(v==='')delete QUOTA.custom[d.mac];
- else QUOTA.custom[d.mac]=Math.max(0,+v||0);saveQuotaLS();refresh()}
-function setManualDev(i,v){const d=DEV[i];if(v==='')delete QUOTA.manualDev[d.mac];
- else QUOTA.manualDev[d.mac]=Math.max(0,+v||0);saveQuotaLS();refresh()}
-function quotaPeriod(){if(!QUOTA.renewDay)return '';const d=new Date();
- const y=d.getFullYear(),m=d.getMonth()+(d.getDate()>=QUOTA.renewDay?1:0);
- return y+'-'+m}
-function quotaResetCheck(){const p=quotaPeriod();if(!p)return;
- if(QUOTA.period&&QUOTA.period!==p){QUOTA.manualUsed=0;QUOTA.manualDev={};
-  QUOTA.pendingUnblock=Object.keys(QUOTA.cutBlocked||{});QUOTA.cutBlocked={};CUTDONE.clear()}
- QUOTA.period=p;saveQuotaLS()}
-function setExempt(i,v){const d=DEV[i];if(v)QUOTA.exempt[d.mac]=1;else delete QUOTA.exempt[d.mac];
- saveQuotaLS();refresh()}
-let CUTDONE=new Set();
-async function checkAutoCut(wan){
- if(QUOTA.pendingUnblock&&QUOTA.pendingUnblock.length){
-  for(const mac of[...QUOTA.pendingUnblock]){
-   try{await api('/api/block',{mac,blocked:false});
-    QUOTA.pendingUnblock=QUOTA.pendingUnblock.filter(m=>m!==mac)}catch(e){}}
-  saveQuotaLS();if(!QUOTA.pendingUnblock.length)refresh()}
- if(!QUOTA.autoCut||!QUOTA.total)return;
- const wanGB=wan.month>=0?wan.month/1073741824:-1;
- const used=wanGB>=0?wanGB:QUOTA.manualUsed;
- const on=DEV.filter(d=>d.active);
- const customSum=on.reduce((s,d)=>s+(QUOTA.custom[d.mac]||0),0);
- const equal=Math.max(0,(QUOTA.total-customSum)/Math.max(1,on.filter(d=>!(d.mac in QUOTA.custom)).length));
- for(const d of on){if(d.blocked||QUOTA.exempt[d.mac]||CUTDONE.has(d.mac)||/iphone/i.test(d.name))continue;
-  const alloc=d.mac in QUOTA.custom?QUOTA.custom[d.mac]:equal;
-  const devGB=d.usage.month>=0?d.usage.month/1073741824:-1;
-  const dUsed=devGB>=0?devGB:(QUOTA.manualDev[d.mac]||0);
-  if(alloc>0&&dUsed>=alloc){CUTDONE.add(d.mac);
-   try{await api('/api/block',{mac:d.mac,blocked:true});QUOTA.cutBlocked[d.mac]=1;saveQuotaLS();refresh()}catch(e){CUTDONE.delete(d.mac)}}}}
-function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="card"><div class="name">تقسيم الجيجات</div><div class="sub">حط إجمالي الباقة والمتبقي الرسمي من حسابك في WE من الإعدادات. الراوتر مش بيعدّ كل جهاز.</div></div>';
- const wanGB=wan.month>=0?wan.month/1073741824:-1;
- const used=wanGB>=0?wanGB:QUOTA.manualUsed, manual=wanGB<0;
- const remaining=Math.max(0,QUOTA.total-used);
- const on=DEV.filter(d=>d.active), n=Math.max(1,on.length);
- const customSum=on.reduce((s,d)=>s+(QUOTA.custom[d.mac]||0),0);
- const equal=Math.max(0,(QUOTA.total-customSum)/Math.max(1,on.filter(d=>!(d.mac in QUOTA.custom)).length));
- const totalPct=QUOTA.total?used/QUOTA.total*100:0;
- let h=`<div class="card"><div class="name">النت الكلي</div><div class="donutWrap">
- ${donut(totalPct,'#2fbf9b',150,fmtGB(remaining),'متبقي')}
- <div><div class="gb">الباقة <b>${fmtGB(QUOTA.total)}</b></div>
- <div class="gb">المستخدم <b>${fmtGB(used)}</b> (${totalPct.toFixed(0)}%)${manual?' <span class="badge">يدوي</span>':''}</div>
- <div class="gb" style="font-size:22px">لسه <b>${fmtGB(remaining)}</b></div><div class="gb">على <b>${on.length}</b> متصل</div>
- ${manual?'<div class="sub">المتبقي ده من حسابك الرسمي في WE ومدخل في الإعدادات، مش عدّ من الراوتر ومش رقم مخترع.</div>':''}
- </div></div></div>`;
- h+='<div class="qgrid">'+on.map(d=>{const i=DEV.indexOf(d);
-  const alloc=d.mac in QUOTA.custom?QUOTA.custom[d.mac]:equal;
-  const devGB=d.usage.month>=0?d.usage.month/1073741824:-1;
-  const dUsed=devGB>=0?devGB:(QUOTA.manualDev[d.mac]||0), dManual=devGB<0;
-  const pct=alloc>0?dUsed/alloc*100:0, left=Math.max(0,alloc-dUsed);
-  return `<div class="card"><div class="donutWrap">
-  ${donut(pct,QCOLORS[i%QCOLORS.length],118,fmtGB(left),'متبقي له')}
-  <div><div class="name">${esc(NAMES[d.mac]||d.name)}</div>
-  <div class="gb">نصيبه <b>${fmtGB(alloc)}</b></div>
-  <div class="gb">استهلك <b>${fmtGB(dUsed)}</b> (${pct.toFixed(0)}%)${dManual?' <span class="badge">يدوي</span>':''}${pct>=100?' <span class="badge">خلصت حصته</span>':pct>=80?' <span class="badge">قربت تخلص</span>':''}</div>
-  <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" style="width:auto" ${QUOTA.exempt[d.mac]?'checked':''} onchange="setExempt(${i},this.checked)"> مستثنى من القطع</label>${/iphone/i.test(d.name)?' <span class="badge">جهازك الحالي — مستثنى تلقائيًا</span>':''}
-  <div class="qin"><span>تخصيص GB</span><input type="number" min="0" step="any" inputmode="decimal" placeholder="${equal.toFixed(1)}" value="${d.mac in QUOTA.custom?QUOTA.custom[d.mac]:''}" onchange="setCustom(${i},this.value)"></div>
-  ${dManual?`<div class="qin"><span>استهلك يدوي GB</span><input type="number" min="0" step="any" inputmode="decimal" value="${QUOTA.manualDev[d.mac]||''}" onchange="setManualDev(${i},this.value)"></div>`:''}
-  </div></div></div>`}).join('')+'</div>';
- return h}
-
-function renderUsage(wan){const perDev=DEV.some(d=>d.usage.all>=0);
- const note=wan.all<0&&!perDev?'<div class="card">اتأكدنا من تشخيص راوترك: الفيرموير ده مفيهوش عدّادات استهلاك لكل جهاز، فاستهلاك كل جهاز مش متاح، والمتبقي الكلي بييجي من حسابك في WE.</div>':(perDev?'':'<div class="card">إجمالي الشبكة فقط: استهلاك كل جهاز لوحده غير متاح في فيرموير هذا الراوتر.</div>');
- $('tab-usage').innerHTML=quotaHTML(wan)+note+`<div class="card"><div class="name">إجمالي الشبكة</div>
- <div class="gb">اليوم <b>${gb(wan.today)}</b> · الشهر <b>${gb(wan.month)}</b> · الإجمالي <b>${gb(wan.all)}</b></div></div>`+
- DEV.map(d=>`<div class="card"><div class="name">${esc(d.name)}</div>
- <div class="gb">اليوم <b>${gb(d.usage.today)}</b> · الشهر <b>${gb(d.usage.month)}</b> · الإجمالي <b>${gb(d.usage.all)}</b></div></div>`).join('')}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function renderBlocked(){$('tab-blocked').innerHTML=BLOCKED.length?BLOCKED.map((b,i)=>`<div class="card">
  <div class="dev"><div><div class="name">${esc(b.name)}</div>
@@ -1296,13 +1215,14 @@ function wifiCard(w,i){const sec=(w.security||'').toUpperCase();
    <input id="wfSsid${i}" value="${esc(w.ssid)}">
    <label>كلمة المرور (اتركها فارغة للإبقاء على الحالية)</label>
    <input id="wfPass${i}" type="password" ${w.hasPass?'':'disabled placeholder="غير معروفة في هذا الراوتر"'}>
-   <div class="sub">وضع الأمان الحالي: <b>${esc(w.security||'غير معروف')}</b>${w.maxDev?' · أقصى أجهزة متصلة: <b>'+esc(w.maxDev)+'</b>':''}</div>
-   ${wpa3only?'<div class="sub">الشبكة WPA3 بس، وموبايلات قديمة ممكن ترفض كلمة المرور الصح. جرّب WPA2 أو WPA2+WPA3 من تحت.</div>':''}
-   <label>تغيير وضع الأمان</label>
-   <select id="wfSec${i}"><option value="">الإبقاء على الحالي</option>
-   <option value="wpa2">WPA2 فقط (توافق أوسع)</option>
-   <option value="wpa2wpa3">WPA2 + WPA3 (توافق وأمان)</option></select>
+   <div class="sub">الأمان: <b>${esc(w.security||'غير معروف')}</b>${w.maxDev?' · أقصى أجهزة: <b>'+esc(w.maxDev)+'</b>':''}</div>
+   ${wpa3only?'<div class="sub">WPA3 بس ممكن يرفض موبايلات قديمة. اختار وضعًا أوسع توافقًا:</div>':'<label>وضع الأمان (اختياري)</label>'}
+   <input type="hidden" id="wfSec${i}" value="">
+   <div class="secrow"><button type="button" class="ghost small" onclick="pickSec(${i},'wpa2',this)">WPA2</button><button type="button" class="ghost small" onclick="pickSec(${i},'wpa2wpa3',this)">WPA2 + WPA3</button></div>
+   ${w.maxDev!=null?`<label>أقصى عدد أجهزة متصلة</label><input id="wfMax${i}" type="number" min="1" max="64" inputmode="numeric" value="${esc(w.maxDev)}">`:''}
+   <div class="secrow">${w.hidden!=null?`<label style="display:flex;gap:8px;align-items:center;flex:1"><input id="wfHide${i}" type="checkbox" style="width:auto" ${w.hidden?'checked':''}> إخفاء الشبكة</label>`:''}${w.enabled!=null?`<label style="display:flex;gap:8px;align-items:center;flex:1"><input id="wfEnable${i}" type="checkbox" style="width:auto" ${w.enabled?'checked':''}> الشبكة شغالة</label>`:''}</div>
    <button class="ghost" onclick="saveWifi(${i})">حفظ الشبكة دي</button></div>`}
+function pickSec(i,v,btn){const h=$('wfSec'+i);h.value=h.value===v?'':v;btn.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('act',!!h.value&&b===btn))}
 async function loadWifi(){const el=$('wifiBox');if(!el)return;
  try{const j=await api('/api/wifi');WIFI=j.networks;if(j.diag)DIAG=j.diag;
   if(!WIFI.length){el.innerHTML='<div class="sub">لم يتم التعرف على إعدادات الواي فاي في هذا الراوتر لسه. انسخ التشخيص من تحت وابعهته عشان نربط حقول راوترك الحقيقية.</div>';return}
@@ -1314,7 +1234,7 @@ async function loadWifi(){const el=$('wifiBox');if(!el)return;
  catch(e){el.innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
 async function saveWifi(i){if(!confirm('تغيير الواي فاي هيفصل كل الأجهزة وهتحتاج توصل بالاسم/كلمة المرور الجديدة. متابعة؟'))return;
  $('wifiMsg').textContent='جارٍ الحفظ والتحقق…';
- try{await api('/api/wifi',{index:i,ssid:$('wfSsid'+i).value,pass:$('wfPass'+i).value,security:$('wfSec'+i).value,confirm:true});
+ try{await api('/api/wifi',{index:i,ssid:$('wfSsid'+i).value,pass:$('wfPass'+i).value,security:$('wfSec'+i).value,maxDev:$('wfMax'+i)?+$('wfMax'+i).value:null,hide:$('wfHide'+i)?$('wfHide'+i).checked:null,enable:$('wfEnable'+i)?$('wfEnable'+i).checked:null,confirm:true});
   $('wifiMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>';loadWifi()}
  catch(e){$('wifiMsg').textContent=e.message}}
 async function rebootRouter(){if(!confirm('إعادة تشغيل الراوتر؟ النت هيقطع حوالي دقيقة.'))return;
@@ -1328,18 +1248,16 @@ function moveInd(){const b=document.querySelector('nav button.act'),i=$('navInd'
  i.style.transform='translateX('+(b.offsetLeft+14)+'px)'}
 function tab(t){if(t==='pppoe')t='settings';try{localStorage.setItem('router-tab',t)}catch(e){}
  SCROLL[CUR]=window.scrollY;CUR=t;
- for(const x of['devices','blocked','usage','settings']){const el=$('tab-'+x);
+ for(const x of['devices','blocked','settings']){const el=$('tab-'+x);
   el.classList.toggle('hide',x!==t);el.classList.remove('enter');
   if(x===t){void el.offsetWidth;el.classList.add('enter')}}
  document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.t===t;
   b.classList.toggle('act',on);b.setAttribute('aria-current',on?'page':'false')});
  moveInd();window.scrollTo(0,SCROLL[t]||0);
- if(t==='settings')loadWifi();if(t==='devices'||t==='blocked'||t==='usage')refresh()}
+ if(t==='settings')loadWifi();if(t==='devices'||t==='blocked')refresh()}
 window.addEventListener('resize',moveInd)
 async function copyDiag(){await navigator.clipboard.writeText(DIAG).catch(()=>{});
  $('setMsg').textContent='تم نسخ التشخيص (أسماء الحقول فقط).'}
-async function resetLedger(){if(!confirm('تصفير دفتر الاستهلاك؟'))return;
- await api('/api/reset-ledger',{});refresh();$('setMsg').textContent='تم التصفير.'}
 async function logout(){await api('/api/logout',{}).catch(()=>{});try{localStorage.removeItem('router-token')}catch(e){}location.reload()}
 (async()=>{try{enter(await api('/api/devices'))}catch(e){showLogin('')}})();
 </script></body></html>"""
@@ -1426,6 +1344,7 @@ class Handler(BaseHTTPRequestHandler):
                     return {"networks": [
                         {"ssid": n["ssid"], "band": n["band"],
                          "security": n.get("security",""), "maxDev": n.get("maxDev"),
+                         "enabled": n.get("enabled"), "hidden": n.get("hidden"),
                          "hasPass": bool(n["passKey"])} for n in nets],
                         "diag": (c.diag + "\n" + c.wifi_diag).strip()}
                 return self._json(200, self._with_router(s, work))
@@ -1500,7 +1419,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise RouterError("لم يتم التعرف على إعدادات الواي فاي. انسخ التشخيص وابعهته.")
                     c.update_wifi(nets[idx], str(data.get("ssid", "")),
                                   str(data.get("pass", "")),
-                                  str(data.get("security", "")) or None)
+                                  str(data.get("security", "")) or None,
+                                  data.get("maxDev"), data.get("hide"),
+                                  data.get("enable"))
                     s["wifi"] = None
                 self._with_router(s, work)
             elif self.path == "/api/reboot":
