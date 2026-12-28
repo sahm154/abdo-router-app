@@ -1,0 +1,6 @@
+plugins { id "com.android.application" }
+android {
+    namespace "com.abdo.router40"
+    compileSdk 34
+    defaultConfig { applicationId "com.abdo.router40"; minSdk 26; targetSdk 34; versionCode 13; versionName "4.0" }
+}

@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="top"
+        android:layoutDirection="rtl"
+        android:orientation="vertical"
+        android:padding="24dp"
+        android:paddingTop="56dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="Router 2.9"
+            android:textColor="#FFFFFF"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingTop="6dp"
+            android:paddingBottom="20dp"
+            android:text="سجّل الدخول إلى الراوتر"
+            android:textColor="#A8A8A8"
+            android:textSize="13sp" />
+
+        <EditText
+            android:id="@+id/host"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="6dp"
+            android:background="#1A1A1A"
+            android:hint="عنوان الراوتر"
+            android:inputType="textNoSuggestions"
+            android:padding="16dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#A8A8A8"
+            android:textSize="15sp" />
+
+        <EditText
+            android:id="@+id/user"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="6dp"
+            android:background="#1A1A1A"
+            android:hint="اسم المستخدم"
+            android:inputType="textNoSuggestions"
+            android:padding="16dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#A8A8A8"
+            android:textSize="15sp" />
+
+        <EditText
+            android:id="@+id/pass"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="6dp"
+            android:background="#1A1A1A"
+            android:hint="كلمة المرور"
+            android:inputType="textPassword"
+            android:padding="16dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#A8A8A8"
+            android:textSize="15sp" />
+
+        <CheckBox
+            android:id="@+id/remember"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="حفظ بيانات الدخول"
+            android:textColor="#FFFFFF" />
+
+        <CheckBox
+            android:id="@+id/https"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="اتصال HTTPS"
+            android:textColor="#FFFFFF" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingTop="10dp"
+            android:paddingBottom="6dp"
+            android:text="تُحفظ بيانات الدخول مشفّرة على هذا الجهاز."
+            android:textColor="#A8A8A8"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/go"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:background="#2FBF9B"
+            android:text="اتصال"
+            android:textAllCaps="false"
+            android:textColor="#000000"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingTop="18dp"
+            android:text="الإصدار 2.9"
+            android:textColor="#2FBF9B"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</ScrollView>
