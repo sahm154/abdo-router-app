@@ -952,49 +952,76 @@ def lan_ip():
 UI = r"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Router</title><style>
-/* Hallmark/awesome-design-md taste: true-black, mint, bordered panels, big Arabic */
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
-:root{--bg:#000;--card:#101010;--elev:#161616;--line:#262626;--text:#fff;--muted:#a8a8a8;--mint:#2fbf9b;--red:#ff8a80;--font:'Cairo','SF Arabic',-apple-system,'Noto Kufi Arabic','Segoe UI',Tahoma,sans-serif}
-*{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:17px;line-height:1.7;font-weight:400;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-.wrap{max-width:560px;margin:auto;padding:20px 16px 104px}
-h1{font-size:32px;font-weight:800;line-height:1.25;margin:8px 0 2px;letter-spacing:0}.sub{color:var(--muted);font-size:15px;margin-bottom:18px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin:14px 0}
-.hero{display:flex;align-items:center;gap:16px;border-color:#1d3a32}
-.hero .num{font-size:52px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--mint);line-height:1;min-width:64px;text-align:center}
-.hero .lbl{font-size:19px;font-weight:700}.hero .meta2{color:var(--muted);font-size:14px;margin-top:2px}
-.badge{display:inline-block;background:#123a30;color:var(--mint);border:1px solid #1d5a4a;border-radius:999px;padding:1px 10px;font-size:12px;font-weight:700;margin-inline-start:8px;vertical-align:2px}
-button:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
-nav svg{width:21px;height:21px;display:block;margin:0 auto 3px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-label{display:block;color:#a8a8a8;font-size:14px;font-weight:600;margin:12px 0 6px}
-input{font:inherit;font-weight:600;width:100%;background:#1a1a1a;border:1px solid #2a2a2a;color:#fff;border-radius:12px;padding:13px;font-size:16px}
-button{font:inherit;background:#2fbf9b;color:#00150f;border:0;border-radius:12px;padding:13px 18px;font-size:16px;font-weight:700;width:100%;margin-top:16px}
-button.ghost{background:#1a1a1a;color:#fff;border:1px solid #2a2a2a}
-button.danger{background:#3a1414;color:#ff8a80}
-button.small{width:auto;padding:8px 14px;font-size:14px;margin:0}
-.err{color:#ff8a80;min-height:20px;font-size:14px}.ok{color:#2fbf9b}
-.dev{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
-.name{font-weight:700;font-size:18px;line-height:1.4}.meta{color:#a8a8a8;font-size:13px;font-weight:400;direction:ltr;text-align:right;font-variant-numeric:tabular-nums}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#555;margin-left:6px}
-.dot.on{background:#2fbf9b}.gb{font-size:15px;margin-top:8px;font-variant-numeric:tabular-nums}.gb b{color:#2fbf9b}
-.row{display:flex;gap:8px;align-items:center;margin-top:12px}.row span{color:#a8a8a8;font-size:13px;min-width:74px}
-input[type=range]{flex:1;accent-color:#2fbf9b;padding:0}
-nav{position:fixed;bottom:0;left:0;right:0;background:#0a0a0a;border-top:1px solid #222;display:flex}
-nav button{flex:1;background:none;color:#a8a8a8;border-radius:0;margin:0;padding:14px 4px calc(14px + env(safe-area-inset-bottom));font-size:13px;font-weight:600;line-height:1.3}
-nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#a8a8a8;font-size:12px;direction:ltr;text-align:left}
-
-.donutWrap{display:flex;align-items:center;gap:16px}.donut{position:relative;flex:none}
+/* Awwwards-inspired: warm monochrome stage, one mint accent used sparingly,
+   oversized light type, hairlines, generous spacing, floating pill nav.
+   Hallmark floor: tokens only, focus-visible, reduced-motion, overflow clip. */
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap');
+:root{--bg:#080a09;--card:#101312;--elev:#171b19;--line:rgba(244,242,236,.09);--line2:rgba(244,242,236,.16);--text:#f4f2ec;--muted:#a9aea9;--faint:#7d837d;--mint:#3ecfa5;--mint-dim:#12362c;--red:#ff9d94;--red-dim:#331716;--sand:#d9c9a8;--font:'Cairo','SF Arabic',-apple-system,'Noto Kufi Arabic','Segoe UI',Tahoma,sans-serif}
+*{box-sizing:border-box}html,body{overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:17px;line-height:1.75;font-weight:400;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+.wrap{max-width:560px;margin:auto;padding:34px 20px 128px}
+h1{font-size:46px;font-weight:600;line-height:1.15;margin:10px 0 4px;letter-spacing:-.5px;overflow-wrap:break-word}
+.sub{color:var(--muted);font-size:15px;line-height:1.7;margin-bottom:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:26px;padding:24px 22px;margin:16px 0;box-shadow:inset 0 1px 0 rgba(244,242,236,.05);animation:rise .45s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.hero{display:flex;align-items:center;gap:12px;padding:26px 20px;flex-wrap:wrap;background:linear-gradient(160deg,#121614,var(--card) 60%)}
+.hero .num{font-size:64px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text);line-height:.95;min-width:56px;text-align:center}
+.hero>div:nth-child(2){flex:1;min-width:128px}.hero .lbl{font-size:20px;white-space:nowrap;font-weight:700;line-height:1.45}
+.hero .meta2{color:var(--muted);font-size:14px;line-height:1.8;margin-top:4px}
+.badge{display:inline-block;background:var(--mint-dim);color:var(--mint);border-radius:999px;padding:0 10px;font-size:12px;font-weight:700;margin-inline-start:8px;vertical-align:2px}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+label{display:block;color:var(--muted);font-size:14px;font-weight:600;margin:16px 0 7px}
+input{font:inherit;font-weight:600;width:100%;background:var(--elev);border:1px solid var(--line);color:var(--text);border-radius:16px;padding:14px 16px;font-size:16px;transition:border-color .18s ease}
+input:focus{border-color:var(--line2);outline:none}
+button{font:inherit;background:var(--text);color:#0a0c0b;border:0;border-radius:999px;padding:15px 20px;font-size:16px;font-weight:700;width:100%;margin-top:18px;cursor:pointer;transition:transform .15s ease,opacity .15s ease,background .15s ease,color .15s ease}
+button:active{transform:scale(.98)}
+button.ghost{background:transparent;color:var(--text);border:1px solid var(--line2)}
+button.danger{background:var(--red-dim);color:var(--red)}
+button.small{width:auto;padding:9px 18px;font-size:14px;margin:0}
+.err{color:var(--red);min-height:22px;font-size:14px;line-height:1.7;margin-top:10px}.ok{color:var(--mint)}
+.dev{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.name{font-weight:700;font-size:19px;line-height:1.45}
+.meta{color:var(--faint);font-size:13px;font-weight:400;direction:ltr;text-align:right;font-variant-numeric:tabular-nums;margin-top:2px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#4a4f4a;margin-left:7px;vertical-align:2px}
+.dot.on{background:var(--mint);box-shadow:0 0 0 4px rgba(62,207,165,.14)}
+.gb{font-size:15px;margin-top:8px;font-variant-numeric:tabular-nums}.gb b{color:var(--mint)}
+.row{display:flex;gap:10px;align-items:center;margin-top:16px}.row span{color:var(--muted);font-size:13px;font-weight:600;min-width:82px}
+input[type=range]{flex:1;accent-color:var(--mint);padding:0;background:transparent;border:0}
+nav{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));left:14px;right:14px;max-width:532px;margin:auto;background:rgba(16,19,18,.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line2);border-radius:999px;display:flex;padding:6px;box-shadow:0 18px 44px rgba(0,0,0,.55);z-index:10}
+nav button{flex:1;background:transparent;color:var(--faint);border-radius:999px;margin:0;padding:9px 2px;font-size:12px;font-weight:600;line-height:1.35;transition:color .18s ease,background .18s ease}
+nav button.act{color:#07120e;background:var(--mint)}
+nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.hide{display:none}pre{white-space:pre-wrap;color:var(--muted);font-size:12px;direction:ltr;text-align:left}
+.donutWrap{display:flex;align-items:center;gap:18px}.donut{position:relative;flex:none}
 .donut .ctr{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-.donut .ctr b{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.2}.donut .ctr span{color:var(--muted);font-size:12px;font-weight:600}
-.qgrid{display:grid;grid-template-columns:1fr;gap:12px}.qgrid .card{margin:0}
-.qgrid .donutWrap{flex-direction:row;gap:16px}
-.qin{display:flex;gap:8px;align-items:center;margin-top:10px}.qin input{padding:9px;font-size:14px}
+.donut .ctr b{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2}.donut .ctr span{color:var(--muted);font-size:12px;font-weight:600}
+.qgrid{display:grid;grid-template-columns:1fr;gap:14px}.qgrid .card{margin:0}
+.qgrid .donutWrap{flex-direction:row;gap:18px}
+.qin{display:flex;gap:8px;align-items:center;margin-top:12px}.qin input{padding:10px 12px;font-size:14px;border-radius:12px}
 .qin span{color:var(--muted);font-size:13px;white-space:nowrap}
-.wnet{padding:4px 0 8px}.wmore{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.wnet{padding:4px 0 8px}.wmore{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
 .wmore summary{color:var(--muted);font-weight:700;cursor:pointer;padding:6px 0}
-.wmore .wnet{border-top:1px solid #1c1c1c;margin-top:10px;padding-top:10px}
+.wmore .wnet{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+@media (prefers-reduced-motion:reduce){.card{animation:none}button,nav button,input{transition:none}}
+
+.rviz{flex:none;width:82px;height:82px;margin-inline-start:auto}
+.rviz .body{fill:var(--elev);stroke:var(--line2)}
+.rviz .ant{stroke:var(--muted);stroke-width:2.4;stroke-linecap:round}
+.rviz .wave{fill:none;stroke:var(--mint);stroke-width:2.4;stroke-linecap:round;opacity:.25;animation:wave 2.6s ease-in-out infinite}
+.rviz .wave.w2{animation-delay:.45s}.rviz .wave.w3{animation-delay:.9s}
+@keyframes wave{0%,100%{opacity:.18}50%{opacity:.95}}
+.rviz .led{fill:var(--mint);animation:led 2.6s ease-in-out infinite}
+@keyframes led{0%,100%{opacity:.45}50%{opacity:1}}
+.rviz .orbit{transform-origin:60px 62px;animation:orbit 16s linear infinite}
+.rviz .orbit2{transform-origin:60px 62px;animation:orbit 26s linear infinite reverse}
+@keyframes orbit{to{transform:rotate(360deg)}}
+.rviz .sat{fill:var(--sand)}.rviz .sat2{fill:var(--mint)}
+.rviz .ring{fill:none;stroke:var(--line);stroke-dasharray:2 5}
+.rviz.big{width:132px;height:132px;margin:6px 0 2px}
+@media (prefers-reduced-motion:reduce){.rviz .wave,.rviz .led,.rviz .orbit,.rviz .orbit2{animation:none}}
 </style></head><body><div class="wrap">
-<section id="splash"><h1>Router</h1><div class="sub">جارٍ الدخول…</div></section>
-<section id="login" class="hide"><h1>Router</h1><div class="sub">تسجيل الدخول إلى الراوتر</div><div class="err">تحذير: الموقع ده HTTP على شبكة البيت بس. شغّله على شبكة موثوقة فقط، مش شبكة ضيوف، وما تعرضوش على الإنترنت.</div>
+<section id="splash"><svg class="rviz big" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg><h1>Router</h1><div class="sub">جارٍ الدخول…</div></section>
+<section id="login" class="hide"><svg class="rviz big" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg><h1>Router</h1><div class="sub">تسجيل الدخول إلى الراوتر</div><div class="err">تحذير: الموقع ده HTTP على شبكة البيت بس. شغّله على شبكة موثوقة فقط، مش شبكة ضيوف، وما تعرضوش على الإنترنت.</div>
 <div class="card"><label>عنوان الراوتر</label><input id="host" value="192.168.1.1" dir="ltr">
 <label>اسم المستخدم</label><input id="user" autocomplete="username">
 <label>كلمة المرور</label><input id="pass" type="password" autocomplete="current-password">
@@ -1067,7 +1094,7 @@ function rate(v){const n=+v;if(!isFinite(n)||n<=0)return'';return '<bdi dir="ltr
 function renderDevices(){const on=DEV.filter(d=>d.active).length;
  const lineBits=[LINE.ssid?'شبكة '+esc(LINE.ssid):'',rate(LINE.down)?'تنزيل الخط '+rate(LINE.down):'',rate(LINE.up)?'رفع الخط '+rate(LINE.up):''].filter(Boolean).join(' · ');
  const hero=`<div class="card hero"><div class="num">${on}</div><div><div class="lbl">جهاز متصل الآن</div>
- <div class="meta2">${BLOCKED.length} محظور${lineBits?' · '+lineBits:''}</div></div></div>`;
+ <div class="meta2">${BLOCKED.length} محظور${lineBits?' · '+lineBits:''}</div></div><svg class="rviz" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg></div>`;
  $('tab-devices').innerHTML=hero+DEV.map((d,i)=>{const s=limState(d);
  return `<div class="card">
  <div class="dev"><div><div class="name"><span class="dot ${d.active?'on':''}"></span>${esc(NAMES[d.mac]||d.name)}${KNOWN&&!KNOWN.has(d.mac)?'<span class="badge">جديد</span>':''}</div>
@@ -1106,7 +1133,7 @@ function saveQuota(){QUOTA.total=Math.max(0,+$('qTotal').value||0);
  if(wantCut&&!QUOTA.autoCut&&!confirm('تشغيل القطع التلقائي؟ اللي يخلص حصته هيتحظر من الراوتر. جهازك الحالي (iPhone) مستثنى تلقائيًا.')){$('qAutoCut').checked=false;return}
  QUOTA.autoCut=wantCut;saveQuotaLS();
  $('qMsg').textContent='اتحفظ. شوف التقسيم والدوائر في تبويب الاستهلاك.';refresh()}
-const QCOLORS=['#2fbf9b','#7ee2c4','#1d8f71','#a7f3d0','#34d399','#0f766e','#6ee7b7','#14b8a6'];
+const QCOLORS=['#3ecfa5','#8fe3c8','#1f9d78','#c9efdd','#2bb98d','#b7a67f','#5fd8b4','#d9c9a8'];
 function donut(pct,color,size,center,sub){const r=42,c=2*Math.PI*r,p=Math.max(0,Math.min(100,pct));
  return `<div class="donut" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}" viewBox="0 0 100 100">
  <circle cx="50" cy="50" r="${r}" fill="none" stroke="#262626" stroke-width="11"/>
@@ -1155,7 +1182,7 @@ function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="ca
  const equal=Math.max(0,(QUOTA.total-customSum)/Math.max(1,on.filter(d=>!(d.mac in QUOTA.custom)).length));
  const totalPct=QUOTA.total?used/QUOTA.total*100:0;
  let h=`<div class="card"><div class="name">النت الكلي</div><div class="donutWrap">
- ${donut(totalPct,'#2fbf9b',150,fmtGB(remaining),'متبقي')}
+ ${donut(totalPct,'#3ecfa5',150,fmtGB(remaining),'متبقي')}
  <div><div class="gb">الباقة <b>${fmtGB(QUOTA.total)}</b></div>
  <div class="gb">المستخدم <b>${fmtGB(used)}</b> (${totalPct.toFixed(0)}%)${manual?' <span class="badge">يدوي</span>':''}</div>
  <div class="gb">المتبقي <b>${fmtGB(remaining)}</b> على <b>${on.length}</b> متصل</div>
