@@ -855,7 +855,7 @@ function renderDevices(){$('tab-devices').innerHTML=DEV.map((d,i)=>{const s=limS
  return `<div class="card">
  <div class="dev"><div><div class="name"><span class="dot ${d.active?'on':''}"></span>${esc(d.name)}</div>
  <div class="meta">${esc(d.ip)} · ${esc(d.mac)}</div></div>
- <button class="small ${d.blocked?'ghost':'danger'}" onclick="block(${i})">${d.blocked?'فك حظر IPv4':'حظر إنترنت IPv4'}</button></div>
+ <button class="small ${d.blocked?'ghost':'danger'}" title="حظر إنترنت IPv4" onclick="block(${i})">${d.blocked?'فك الحظر':'حظر'}</button></div>
  <div class="gb">اليوم <b>${gb(d.usage.today)}</b> · الشهر <b>${gb(d.usage.month)}</b> · الإجمالي <b>${gb(d.usage.all)}</b></div>
  <div class="gb">الحد الحالي: تنزيل <b>${limLabel(s.ad)}</b> · رفع <b>${limLabel(s.au)}</b></div>
  <div class="row"><span>تنزيل <b id="dv${i}">${limLabel(s.down)}</b></span><input type="range" min="0" max="30" value="${s.down}" id="down${i}" oninput="slide(${i},'down',this.value)"></div>

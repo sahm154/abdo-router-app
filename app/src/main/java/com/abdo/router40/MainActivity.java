@@ -668,7 +668,7 @@ out.add(d); }
                         () -> doUnblock(d)));
                 actions.addView(un);
             } else {
-                Button bl = btn("حظر الإنترنت", RED, Color.WHITE);
+                Button bl = btn("حظر", RED, Color.WHITE);
                 bl.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1));
                 bl.setOnClickListener(v -> confirm("حظر الإنترنت عن " + displayName(d)
                         + "؟ سيظل متصلًا بالشبكة المحلية دون الإنترنت.", () -> doBlock(d)));
