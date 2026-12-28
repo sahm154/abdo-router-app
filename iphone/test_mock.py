@@ -21,8 +21,9 @@ PUB_PEM = open(tmp+"/p.pem").read()
 
 STATE = {"aes": None, "counters": 1000, "blocked": [], "queues": [], "classes": [],
          "logins": 0, "logouts": 0, "busy_once": True, "stale_once": False,
-         "pppoe": {"Index":1,"Alias":"ppp0","Username":"old@isp","Password":"x",
-                   "MaxMRUSize":1492}}
+         "pppoe": {"index":1,"Name":"IPoE/PPPoE","pppUsername":"old@isp","pppPassword":"****",
+                   "MaxMTUSize":1492,"VLANID":0,"VLANEnable":False,"vpivci":"8/35",
+                   "Encapsulation":"PPPoE","Mode":"Routing","Type":"IPoE"}}
 def enc(obj):
     iv = os.urandom(32)
     ct = S.aes_cbc_encrypt(STATE["aes"], iv[:16], json.dumps(obj).encode())
@@ -61,7 +62,10 @@ class Mock(BaseHTTPRequestHandler):
             [{"Index":0,"Name":"Default","RateLimit":0,"Priority":1,"Interface":"LAN"}]},
           "qos_classifier":{"result":"ZCFG_SUCCESS","Object":STATE["classes"] or
             [{"Index":0,"Name":"DefaultC","DestMACAddress":"","QueueIndex":0}]},
-          "Device.PPP.Interface":{"result":"ZCFG_SUCCESS","Object":[STATE["pppoe"]]},
+          "wan":{"result":"ZCFG_SUCCESS","Object":[STATE["pppoe"]]},
+          "cardpage_status":{"result":"ZCFG_SUCCESS","Object":[{"WanLanInfo":[
+            {"Name":"ppp0","X_ZYXEL_Type":"WAN","Stats":{"BytesSent":c,"BytesReceived":c*2}}],
+            "LanInfo":[{"Name":"LAN1","Stats":{"BytesSent":1,"BytesReceived":2}}]}]},
         }.get(oid, {"result":"ZCFG_FAIL"})
         return self.reply(enc(data))
     def do_POST(self): self.write()
@@ -99,7 +103,7 @@ class Mock(BaseHTTPRequestHandler):
             data["Index"] = len(STATE["classes"]) + 1; STATE["classes"].append(data)
         if oid == "qos_classifier" and self.command == "DELETE":
             STATE["classes"] = [q for q in STATE["classes"] if q["Index"] != idx]
-        if oid == "Device.PPP.Interface" and self.command == "PUT":
+        if oid == "wan" and self.command == "PUT":
             STATE["pppoe"] = data
         return self.reply(enc({"result":"ZCFG_SUCCESS","sessionkey":"sk1"}))
 
@@ -153,7 +157,8 @@ assert code == 400, (code,j)
 code,j = api("/api/pppoe",{"index":0,"user":"new@isp2","pass":"pw2","vlan":20,
                            "mtu":1480,"vpi":None,"vci":None,"confirm":True})
 assert code==200, j
-assert STATE["pppoe"]["Username"]=="new@isp2" and STATE["pppoe"]["MaxMRUSize"]==1480
+assert STATE["pppoe"]["pppUsername"]=="new@isp2" and STATE["pppoe"]["MaxMTUSize"]==1480
+assert STATE["pppoe"]["vpivci"]=="8/35" and STATE["pppoe"]["VLANID"]==20
 code,j = api("/api/logout",{}); assert code==200,j
 assert STATE["logouts"] >= 1, STATE  # only Abdo's logout button ends it
 # saved login: persists after logout, auto-login works, forget clears it

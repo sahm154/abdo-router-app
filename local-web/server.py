@@ -213,10 +213,21 @@ def _counter_pair(h):
                 recv = val
     return sent, recv
 
+def _key_paths(v, prefix="", out=None, depth=0):
+    """Nested key paths, names only (diagnostic; never values)."""
+    if out is None: out=set()
+    if depth>6: return out
+    if isinstance(v,dict):
+        for k,x in v.items():
+            p=f"{prefix}.{k}" if prefix else str(k); out.add(p); _key_paths(x,p,out,depth+1)
+    elif isinstance(v,list):
+        for x in v: _key_paths(x,prefix+"[]",out,depth+1)
+    return out
+
 def _name_of(h):
     return " ".join(str(h.get(k, "")) for k in
         ("Name","Alias","Interface","X_ZYXEL_InterfaceName","X_ZYXEL_IfName",
-         "X_ZYXEL_SrvName","LowerLayers","X_ZYXEL_Type","Type")).lower()
+         "X_ZYXEL_SrvName","LowerLayers","X_ZYXEL_Type","Type","X_ZYXEL_Ifname","IfName")).lower()
 
 _PROBE_CACHE = {}  # host -> {"dev": oid|None, "wan": oid|None}; probe once per run
 
@@ -234,7 +245,7 @@ class ZyxelClient:
         self.aes_key = None; self.session_key = None
         self.user = ""; self.password = ""  # RAM only, for auto re-login
         self.host_key = h
-        self.wan_sent = -1; self.wan_received = -1; self.diag = ""
+        self.wan_sent = -1; self.wan_received = -1; self.diag = ""; self.usage_note = ""
         self.pppoe_diag = ""
 
     def send(self, path, method, body=None, timeout=8):
@@ -373,7 +384,7 @@ class ZyxelClient:
         res = self.dal_get("lanhosts")
         all_objs = []; _collect(res, all_objs)
         diag.append(f"oid=lanhosts result={res.get('result','?')} "
-                    f"keys={sorted({k for o in all_objs for k in o})}")
+                    f"paths={sorted(_key_paths(res))}")
         by_mac = {}
         for h in all_objs:
             mac = _mac_of(h)
@@ -396,12 +407,13 @@ class ZyxelClient:
             dev_oids = ("LanHostInfo","Device.Hosts.Host","wlan_station_status",
                         "Device.WiFi.AccessPoint.AssociatedDevice","WLanInfo",
                         "Device.WiFi.AccessPoint","dhcp_client",
-                        "Device.DHCPv4.Server.Pool.Client","EthInfo")
+                        "Device.DHCPv4.Server.Pool.Client","EthInfo","wlan_station",
+                        "station_status","wifi_station_status","nat_status","cardpage_status")
             if "dev" in cache: dev_oids = (cache["dev"],) if cache["dev"] else ()
             for oid in dev_oids:
                 try:
-                    objs = []; _collect(self.dal_get(oid, timeout=2, retry=False), objs)
-                    diag.append(f"oid={oid} keys={sorted({k for o in objs for k in o})}")
+                    _res = self.dal_get(oid, timeout=2, retry=False); objs = []; _collect(_res, objs)
+                    diag.append(f"oid={oid} paths={sorted(_key_paths(_res))}")
                     for h in objs:
                         mac = _mac_of(h)
                         if not mac: continue
@@ -421,19 +433,21 @@ class ZyxelClient:
                 if "dev" not in cache: cache["dev"] = None  # probed: none work, stop asking
         self.wan_sent = self.wan_received = -1
         fallback = (-1, -1)
-        wan_oids = ("InterfaceStats","WANInfo","Device.PPP.Interface",
-                    "Device.IP.Interface","EthInfo","Device.Ethernet.Interface",
-                    "cardpage_status","WLanInfo")
+        wan_oids = ("cardpage_status","traffic_status","wan_traffic","lan_traffic",
+                    "nat_status","eth_info","wlan_info","lan_info","wan_info",
+                    "interface_stats","traffic","InterfaceStats","WANInfo",
+                    "Device.PPP.Interface","Device.IP.Interface","EthInfo",
+                    "Device.Ethernet.Interface","WLanInfo")
         if "wan" in cache: wan_oids = (cache["wan"],) if cache["wan"] else ()
         for oid in wan_oids:
             try:
-                objs = []; _collect(self.dal_get(oid, timeout=2, retry=False), objs)
-                diag.append(f"oid={oid} keys={sorted({k for o in objs for k in o})}")
+                _res = self.dal_get(oid, timeout=2, retry=False); objs = []; _collect(_res, objs)
+                diag.append(f"oid={oid} paths={sorted(_key_paths(_res))}")
                 for h in objs:
                     s, r = _counter_pair(h)
                     if s < 0 and r < 0: continue
                     nm = _name_of(h)
-                    if any(x in nm for x in ("wan","ppp","dsl","br_wan","internet","ptm","atm")):
+                    if any(x in nm for x in ("wan","ppp","dsl","br_wan","internet","ptm","atm","pppoe")):
                         self.wan_sent, self.wan_received = s, r; break
                     if fallback[0] < 0 and not any(x in nm for x in ("lan","wlan","wifi","br0")):
                         fallback = (s, r)
@@ -446,6 +460,8 @@ class ZyxelClient:
             if "wan" not in cache: cache["wan"] = None
         if self.wan_sent < 0 and self.wan_received < 0:
             self.wan_sent, self.wan_received = fallback
+        self.usage_note = "" if (self.wan_sent>=0 or self.wan_received>=0) else \
+            "الراوتر لا يرسل عدّادات استهلاك في هذا الفيرموير."
         if self.pppoe_diag: diag.append(self.pppoe_diag)
         self.diag = "\n".join(diag)
         for d in by_mac.values():
@@ -597,24 +613,24 @@ class ZyxelClient:
     # PPPoE discovery-driven, same as Android v4
     def pppoe_interfaces(self):
         out = []; diag = []
-        for oid in ("broadband","Device.PPP.Interface","wan_interface","wan",
+        for oid in ("wan","broadband","Device.PPP.Interface","wan_interface",
                     "Broadband","ethwan","dsl_wan","wan_config","internet","ppp",
                     "pppoe","wan_setting","Device.IP.Interface","cardpage_status"):
             try:
                 res = self.dal_get(oid)
                 objs = []; _collect(res, objs)
                 diag.append(f"pppoe oid={oid} result={res.get('result','?')} "
-                            f"keys={sorted({k for o in objs for k in o})}")
+                            f"paths={sorted(_key_paths(res))}")
                 if res.get("result") != "ZCFG_SUCCESS": continue
                 for i, o in enumerate(objs):
-                    uk = next((k for k in ("PPPUsername","PPPUserName","Username","UserName",
+                    uk = next((k for k in ("pppUsername","PPPUsername","PPPUserName","Username","UserName",
                         "X_ZYXEL_PPPUsername","PPPoEUsername","AccountName") if k in o), None)
                     if not uk: continue
                     def key(*names): return next((k for k in names if k in o), None)
-                    info = {"oid": oid, "index": int(o.get("Index", i)), "raw": o,
+                    info = {"oid": oid, "index": int(o.get("Index", o.get("index", o.get("Iid", i)))), "raw": o,
                         "name": str(o.get("Name", o.get("X_ZYXEL_InterfaceName", "WAN"))),
                         "user": str(o.get(uk, "")), "userKey": uk,
-                        "passKey": key("PPPPassword","Password","PPPoEPassword","X_ZYXEL_PPPPassword"),
+                        "passKey": key("pppPassword","PPPPassword","Password","PPPoEPassword","X_ZYXEL_PPPPassword"),
                         "encapKey": key("Encapsulation","X_ZYXEL_Encapsulation","ConnectionType"),
                         "vlanKey": key("VLANID","VlanId","VLAN","X_ZYXEL_VLANID","8021pVLANID"),
                         "mtuKey": key("MTU","MaxMTUSize","MaxMRUSize","X_ZYXEL_MTU"),
@@ -622,6 +638,9 @@ class ZyxelClient:
                     info["encap"] = str(o.get(info["encapKey"], "")) if info["encapKey"] else ""
                     for f, k in (("vlan","vlanKey"),("mtu","mtuKey"),("vpi","vpiKey"),("vci","vciKey")):
                         info[f] = int(o[info[k]]) if info[k] and str(o.get(info[k],"")).lstrip("-").isdigit() else -1
+                    if "vpivci" in o:  # real VMG3625: combined "8/35"
+                        m = re.match(r"\s*(\d+)\s*/\s*(\d+)", str(o["vpivci"]))
+                        if m: info["vpi"], info["vci"] = int(m.group(1)), int(m.group(2))
                     if not any(x["oid"] == oid and x["user"] == info["user"] for x in out):
                         out.append(info)
                 if out: break
@@ -646,6 +665,9 @@ class ZyxelClient:
             o[info["encapKey"]] = "PPPoE"
         for val, k in ((vlan,"vlanKey"),(mtu,"mtuKey"),(vpi,"vpiKey"),(vci,"vciKey")):
             if val is not None and val >= 0 and info[k]: o[info[k]] = val
+        if "vpivci" in o and vpi is not None and vci is not None and vpi >= 0 and vci >= 0:
+            o["vpivci"] = f"{vpi}/{vci}"
+        if vlan is not None and vlan >= 0 and "VLANEnable" in o: o["VLANEnable"] = True
         self.dal_write("PUT", info["oid"], info["index"], o)
         for chk in self.pppoe_interfaces():
             if chk["oid"] == info["oid"] and chk["index"] == info["index"]:
@@ -818,7 +840,9 @@ function renderDevices(){$('tab-devices').innerHTML=DEV.map((d,i)=>`<div class="
  <div class="row"><span>رفع <b id="uv${i}">0</b></span><input type="range" min="0" max="30" value="0" id="up${i}" oninput="$('uv${i}').textContent=this.value"></div>
  <button class="ghost" onclick="limit(${i})">تطبيق حد السرعة (0 = بدون حد)</button></div>`).join('')
  ||'<div class="card">لا توجد أجهزة</div>'}
-function renderUsage(wan){$('tab-usage').innerHTML=`<div class="card"><div class="name">إجمالي الشبكة</div>
+function renderUsage(wan){const perDev=DEV.some(d=>d.usage.all>=0);
+ const note=wan.all<0&&!perDev?'<div class="card">الراوتر لا يرسل عدّادات استهلاك في هذا الفيرموير، فلا توجد أرقام حقيقية لعرضها. انسخ التشخيص من الإعدادات وابعهته للمطور.</div>':(perDev?'':'<div class="card">إجمالي الشبكة فقط: استهلاك كل جهاز لوحده غير متاح في فيرموير هذا الراوتر.</div>');
+ $('tab-usage').innerHTML=note+`<div class="card"><div class="name">إجمالي الشبكة</div>
  <div class="gb">اليوم <b>${gb(wan.today)}</b> · الشهر <b>${gb(wan.month)}</b> · الإجمالي <b>${gb(wan.all)}</b></div></div>`+
  DEV.map(d=>`<div class="card"><div class="name">${esc(d.name)}</div>
  <div class="gb">اليوم <b>${gb(d.usage.today)}</b> · الشهر <b>${gb(d.usage.month)}</b> · الإجمالي <b>${gb(d.usage.all)}</b></div></div>`).join('')}
