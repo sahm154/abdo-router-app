@@ -423,7 +423,8 @@ class ZyxelClient:
             mac = _mac_of(h)
             if not mac: continue
             d = by_mac.setdefault(mac, {"name":"","ip":"","mac":mac,"type":"","ssid":"",
-                                        "active":False,"sent":-1,"received":-1})
+                                        "active":False,"sent":-1,"received":-1,
+                                        "rssi":None,"signal":None,"phyrate":None})
             d["ip"] = d["ip"] or str(h.get("IPAddress", h.get("IP", "")))
             d["name"] = d["name"] or str(h.get("DeviceName", h.get("HostName", h.get("Name",""))))
             d["type"] = d["type"] or str(h.get("X_ZYXEL_ConnectionType",
@@ -432,6 +433,12 @@ class ZyxelClient:
             act = _bool_field(h, ["Active","X_ZYXEL_Active","IsActive","Connected",
                                   "Online","Status","ConnectionStatus"])
             d["active"] = act if act is not None else bool(d["ip"])
+            for src, dst in (("X_ZYXEL_RSSI","rssi"),("X_ZYXEL_SignalStrength","signal"),
+                             ("X_ZYXEL_PhyRate","phyrate")):
+                try:
+                    v = float(h[src])
+                    if v: d[dst] = v
+                except Exception: pass
             bf = _bool_field(h, ["Internet_Blocking_Enable"])
             if bf is not None: d["net_blocked"] = bf
             if "Internet_Blocking_Enable" in h:
@@ -806,7 +813,7 @@ class ZyxelClient:
                     if not pk and sec:
                         pk = next((k for k in ("KeyPassphrase","PreSharedKey")
                                    if k in sec), None)
-                    band = str(o.get("OperatingFrequencyBand", o.get("Band","")))
+                    band = str(o.get("OperatingFrequencyBand", o.get("Band", o.get("band",""))))
                     key = (oid, str(o[sk]), band)
                     if key in seen: continue
                     seen.add(key)
@@ -814,13 +821,14 @@ class ZyxelClient:
                         "index": int(o.get("Index", o.get("index", o.get("Iid", i)))),
                         "raw": o, "ssid": str(o[sk]), "ssidKey": sk,
                         "passKey": pk, "passInSecurity": bool(pk and sec and pk in sec),
-                        "band": band})
+                        "band": band, "security": str(o.get("SecurityMode","")),
+                        "maxDev": o.get("MaxAssociatedDevices")})
             except Exception as ex:
                 diag.append(f"wifi oid={oid} error={type(ex).__name__}")
         self.wifi_diag = "\n".join(diag)
         return out
 
-    def update_wifi(self, info, ssid, password):
+    def update_wifi(self, info, ssid, password, security=None):
         if not info.get("raw") or not info.get("ssidKey"):
             raise RouterError("لم يتم التعرف على إعدادات الواي فاي في هذا الراوتر. انسخ التشخيص من الإعدادات وابعهته.")
         ssid = (ssid or "").strip()
@@ -839,11 +847,33 @@ class ZyxelClient:
             if info.get("passInSecurity"): o["Security"] = {info["passKey"]: password}
             elif info["oid"] == "wlan": o["psk_value"] = password
             else: o[info["passKey"]] = password
+        want_sec = None
+        if security in ("wpa2", "wpa2wpa3"):
+            cur = str(info["raw"].get("SecurityMode", ""))
+            if not cur:
+                raise RouterError("وضع الأمان غير معروف في هذا الراوتر، فمش هنخمن. غيّره من صفحة الراوتر.")
+            # Keep the firmware's own naming style, change only the generation.
+            if "PERSONAL" in cur.upper():
+                want_sec = "WPA2-Personal" if security == "wpa2" else "WPA2-WPA3-Personal"
+            elif "SAE" in cur.upper() or "PSK" in cur.upper():
+                want_sec = "WPA2-PSK" if security == "wpa2" else "WPA2-PSK/WPA3-SAE"
+            else:
+                want_sec = "WPA2" if security == "wpa2" else "WPA2/WPA3"
+            if want_sec.upper() != cur.upper():
+                o["SecurityMode"] = want_sec
+            else:
+                want_sec = None
         self.dal_write("PUT", info["oid"], info["index"], o)
         for chk in self.wifi_networks():
             if chk["oid"] == info["oid"] and chk["index"] == info["index"]:
                 if chk["ssid"] != ssid:
                     raise RouterError("لم يُحفظ اسم الشبكة كما أُدخل. تحقق من صفحة الراوتر.")
+                if want_sec:
+                    got = chk.get("security","").upper()
+                    ok = "WPA2" in got and (security != "wpa2" or "WPA3" not in got)
+                    if not ok:
+                        raise RouterError("الراوتر ما طبّقش وضع الأمان المطلوب (لسه " +
+                            (chk.get("security") or "غير معروف") + "). جرّب من صفحة الراوتر.")
                 return
         raise RouterError("تعذر التحقق من الحفظ. تحقق من صفحة الراوتر.")
 
@@ -981,7 +1011,7 @@ h1{font-size:34px;font-weight:800;line-height:1.2;margin:10px 0 4px;color:var(--
 .badge{display:inline-block;background:var(--gold-dim);color:#2fbf9b;border-radius:999px;padding:0 10px;font-size:12px;font-weight:700;margin-inline-start:8px;vertical-align:2px}
 button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 label{display:block;color:var(--muted);font-size:13px;font-weight:700;margin:16px 0 7px}
-input{font:inherit;font-weight:600;width:100%;background:#1a1a1a;border:1px solid var(--line);color:var(--text);border-radius:14px;padding:14px 16px;font-size:16px;min-height:52px;transition:border-color .18s ease}
+input,select{font:inherit;font-weight:600;width:100%;background:#1a1a1a;border:1px solid var(--line);color:var(--text);border-radius:14px;padding:14px 16px;font-size:16px;min-height:52px;transition:border-color .18s ease}
 input:focus{border-color:var(--gold);outline:none}
 button{font:inherit;background:#2fbf9b;color:#04241b;border:1px solid #2fbf9b;border-radius:999px;padding:15px 20px;font-size:15px;font-weight:800;width:100%;min-height:54px;margin-top:18px;cursor:pointer;transition:transform .15s ease,opacity .15s ease}
 button:hover{opacity:.92}button:active{transform:scale(.98)}
@@ -1102,6 +1132,12 @@ function saveLim(){try{localStorage.setItem('router-limits',JSON.stringify(LIM))
 function limState(d){if(!ST[d.mac]){const a=LIM[d.mac]||{down:0,up:0};
  ST[d.mac]={down:a.down,up:a.up,ad:a.down,au:a.up,dirty:false,msg:''}}return ST[d.mac]}
 function limLabel(v){return v>0?v+' Mbps':'بدون حد'}
+function sigText(d){let s='';
+ if(d.rssi){const q=d.rssi>=-50?'ممتازة':d.rssi>=-60?'قوية':d.rssi>=-70?'متوسطة':'ضعيفة';
+  s+=' · إشارة '+q+' ('+Math.round(d.rssi)+' dBm)'}
+ else if(d.signal)s+=' · إشارة '+Math.round(d.signal)+'%';
+ if(d.phyrate)s+=' · سرعة الوصلة '+rate(d.phyrate);
+ return s}
 function rate(v){const n=+v;if(!isFinite(n)||n<=0)return'';return '<bdi dir="ltr">'+(n>=1000?(n/1000).toFixed(1):n)+' Mbps</bdi>'}
 function renderDevices(){const on=DEV.filter(d=>d.active).length;
  const lineBits=[LINE.ssid?'شبكة '+esc(LINE.ssid):'',rate(LINE.down)?'تنزيل الخط '+rate(LINE.down):'',rate(LINE.up)?'رفع الخط '+rate(LINE.up):''].filter(Boolean).join(' · ');
@@ -1110,7 +1146,7 @@ function renderDevices(){const on=DEV.filter(d=>d.active).length;
  $('tab-devices').innerHTML=hero+DEV.map((d,i)=>{const s=limState(d);
  return `<div class="card">
  <div class="dev"><div><div class="name"><span class="dot ${d.active?'on':''}"></span>${esc(NAMES[d.mac]||d.name)}${KNOWN&&!KNOWN.has(d.mac)?'<span class="badge">جديد</span>':''}</div>
- <div class="meta">${esc(d.ip)} · ${esc(d.mac)}</div></div>
+ <div class="meta">${esc(d.ip)} · ${esc(d.mac)}${sigText(d)}</div></div>
  <div style="display:flex;flex-direction:column;gap:8px"><button class="small ${d.blocked?'ghost':'danger'}" title="حظر إنترنت IPv4" onclick="block(${i})">${d.blocked?'فك الحظر':'حظر'}</button>
  <button class="small ghost" onclick="renameDev(${i})">تسمية</button></div></div>
  <div class="gb">الحد الحالي: تنزيل <b>${limLabel(s.ad)}</b> · رفع <b>${limLabel(s.au)}</b></div>
@@ -1217,7 +1253,7 @@ function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="ca
  return h}
 
 function renderUsage(wan){const perDev=DEV.some(d=>d.usage.all>=0);
- const note=wan.all<0&&!perDev?'<div class="card">الراوتر لا يرسل عدّادات استهلاك في هذا الفيرموير، فلا توجد أرقام حقيقية لعرضها. انسخ التشخيص من الإعدادات وابعهته للمطور.</div>':(perDev?'':'<div class="card">إجمالي الشبكة فقط: استهلاك كل جهاز لوحده غير متاح في فيرموير هذا الراوتر.</div>');
+ const note=wan.all<0&&!perDev?'<div class="card">اتأكدنا من تشخيص راوترك: الفيرموير ده مفيهوش عدّادات استهلاك لكل جهاز، فالاستهلاك التلقائي مش متاح، والتقسيم شغال بالإدخال اليدوي.</div>':(perDev?'':'<div class="card">إجمالي الشبكة فقط: استهلاك كل جهاز لوحده غير متاح في فيرموير هذا الراوتر.</div>');
  $('tab-usage').innerHTML=quotaHTML(wan)+note+`<div class="card"><div class="name">إجمالي الشبكة</div>
  <div class="gb">اليوم <b>${gb(wan.today)}</b> · الشهر <b>${gb(wan.month)}</b> · الإجمالي <b>${gb(wan.all)}</b></div></div>`+
  DEV.map(d=>`<div class="card"><div class="name">${esc(d.name)}</div>
@@ -1254,10 +1290,18 @@ async function savePppoe(){if(!confirm('سيتم تغيير إعدادات ال�
  $('ppMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>'}
  catch(e){$('ppMsg').textContent=e.message}}
 let WIFI=[];
-function wifiCard(w,i){return `<div class="wnet"><label>اسم الشبكة${w.band?' ('+esc(w.band)+')':''}</label>
+function wifiCard(w,i){const sec=(w.security||'').toUpperCase();
+ const wpa3only=sec.includes('WPA3')&&!sec.includes('WPA2');
+ return `<div class="wnet"><label>اسم الشبكة${w.band?' ('+esc(w.band)+')':''}</label>
    <input id="wfSsid${i}" value="${esc(w.ssid)}">
    <label>كلمة المرور (اتركها فارغة للإبقاء على الحالية)</label>
    <input id="wfPass${i}" type="password" ${w.hasPass?'':'disabled placeholder="غير معروفة في هذا الراوتر"'}>
+   <div class="sub">وضع الأمان الحالي: <b>${esc(w.security||'غير معروف')}</b>${w.maxDev?' · أقصى أجهزة متصلة: <b>'+esc(w.maxDev)+'</b>':''}</div>
+   ${wpa3only?'<div class="sub">الشبكة WPA3 بس، وموبايلات قديمة ممكن ترفض كلمة المرور الصح. جرّب WPA2 أو WPA2+WPA3 من تحت.</div>':''}
+   <label>تغيير وضع الأمان</label>
+   <select id="wfSec${i}"><option value="">الإبقاء على الحالي</option>
+   <option value="wpa2">WPA2 فقط (توافق أوسع)</option>
+   <option value="wpa2wpa3">WPA2 + WPA3 (توافق وأمان)</option></select>
    <button class="ghost" onclick="saveWifi(${i})">حفظ الشبكة دي</button></div>`}
 async function loadWifi(){const el=$('wifiBox');if(!el)return;
  try{const j=await api('/api/wifi');WIFI=j.networks;if(j.diag)DIAG=j.diag;
@@ -1270,7 +1314,7 @@ async function loadWifi(){const el=$('wifiBox');if(!el)return;
  catch(e){el.innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
 async function saveWifi(i){if(!confirm('تغيير الواي فاي هيفصل كل الأجهزة وهتحتاج توصل بالاسم/كلمة المرور الجديدة. متابعة؟'))return;
  $('wifiMsg').textContent='جارٍ الحفظ والتحقق…';
- try{await api('/api/wifi',{index:i,ssid:$('wfSsid'+i).value,pass:$('wfPass'+i).value,confirm:true});
+ try{await api('/api/wifi',{index:i,ssid:$('wfSsid'+i).value,pass:$('wfPass'+i).value,security:$('wfSec'+i).value,confirm:true});
   $('wifiMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>';loadWifi()}
  catch(e){$('wifiMsg').textContent=e.message}}
 async function rebootRouter(){if(!confirm('إعادة تشغيل الراوتر؟ النت هيقطع حوالي دقيقة.'))return;
@@ -1381,6 +1425,7 @@ class Handler(BaseHTTPRequestHandler):
                     nets = c.wifi_networks(); s["wifi"] = nets
                     return {"networks": [
                         {"ssid": n["ssid"], "band": n["band"],
+                         "security": n.get("security",""), "maxDev": n.get("maxDev"),
                          "hasPass": bool(n["passKey"])} for n in nets],
                         "diag": (c.diag + "\n" + c.wifi_diag).strip()}
                 return self._json(200, self._with_router(s, work))
@@ -1454,7 +1499,8 @@ class Handler(BaseHTTPRequestHandler):
                     if idx >= len(nets):
                         raise RouterError("لم يتم التعرف على إعدادات الواي فاي. انسخ التشخيص وابعهته.")
                     c.update_wifi(nets[idx], str(data.get("ssid", "")),
-                                  str(data.get("pass", "")))
+                                  str(data.get("pass", "")),
+                                  str(data.get("security", "")) or None)
                     s["wifi"] = None
                 self._with_router(s, work)
             elif self.path == "/api/reboot":
