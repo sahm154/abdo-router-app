@@ -802,7 +802,8 @@ nav{position:fixed;bottom:0;left:0;right:0;background:#0a0a0a;border-top:1px sol
 nav button{flex:1;background:none;color:#a8a8a8;border-radius:0;margin:0;padding:14px 4px calc(14px + env(safe-area-inset-bottom));font-size:14px}
 nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#a8a8a8;font-size:12px;direction:ltr;text-align:left}
 </style></head><body><div class="wrap">
-<section id="login"><h1>Router</h1><div class="sub">تسجيل الدخول إلى الراوتر</div><div class="err">تحذير: الموقع ده HTTP على شبكة البيت بس. شغّله على شبكة موثوقة فقط، مش شبكة ضيوف، وما تعرضوش على الإنترنت.</div>
+<section id="splash"><h1>Router</h1><div class="sub">جارٍ الدخول…</div></section>
+<section id="login" class="hide"><h1>Router</h1><div class="sub">تسجيل الدخول إلى الراوتر</div><div class="err">تحذير: الموقع ده HTTP على شبكة البيت بس. شغّله على شبكة موثوقة فقط، مش شبكة ضيوف، وما تعرضوش على الإنترنت.</div>
 <div class="card"><label>عنوان الراوتر</label><input id="host" value="192.168.1.1" dir="ltr">
 <label>اسم المستخدم</label><input id="user" autocomplete="username">
 <label>كلمة المرور</label><input id="pass" type="password" autocomplete="current-password">
@@ -831,14 +832,23 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
 let DEV=[],BLOCKED=[],LINE={},DIAG='',PP=null;
 let NAMES={},KNOWN=null;try{NAMES=JSON.parse(localStorage.getItem('router-names')||'{}');const k=localStorage.getItem('router-known');KNOWN=k?new Set(JSON.parse(k)):null}catch(e){}
 const $=id=>document.getElementById(id);
-async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',
- headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
- const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'حدث خطأ');return j}
+async function api(path,body){let tok='';try{tok=localStorage.getItem('router-token')||''}catch(e){}
+ const r=await fetch(path,{method:body?'POST':'GET',
+ headers:{'Content-Type':'application/json','X-Session':tok},body:body?JSON.stringify(body):undefined});
+ const j=await r.json().catch(()=>({}));if(j.token)try{localStorage.setItem('router-token',j.token)}catch(e){}
+ if(!r.ok)throw new Error(j.error||'حدث خطأ');return j}
+function showLogin(msg){$('splash').classList.add('hide');$('login').classList.remove('hide');
+ if(msg)$('loginErr').textContent=msg}
 function gb(b){if(b<0)return'—';if(b<1048576)return(b/1024).toFixed(0)+' KB';
  if(b<1073741824)return(b/1048576).toFixed(1)+' MB';return(b/1073741824).toFixed(2)+' GB'}
+function enter(j){$('splash').classList.add('hide');$('login').classList.add('hide');
+ $('main').classList.remove('hide');$('nav').classList.remove('hide');
+ if(j&&j.model)$('title').textContent=j.model;
+ let last='devices';try{last=localStorage.getItem('router-tab')||'devices'}catch(e){}
+ if(last!=='devices')tab(last);else refresh()}
 async function login(){$('loginErr').textContent='جارٍ الدخول…';
  try{const j=await api('/api/login',{host:$('host').value,user:$('user').value,pass:$('pass').value});
- $('pass').value='';$('login').classList.add('hide');$('main').classList.remove('hide');
+ $('pass').value='';$('splash').classList.add('hide');$('login').classList.add('hide');$('main').classList.remove('hide');
  $('nav').classList.remove('hide');$('title').textContent=j.model||'Router';refresh()}
  catch(e){$('loginErr').textContent=e.message}}
 async function refresh(){try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
@@ -918,7 +928,8 @@ async function savePppoe(){if(!confirm('سيتم تغيير إعدادات ال�
  vlan:num('ppVlan'),mtu:num('ppMtu'),vpi:num('ppVpi'),vci:num('ppVci'),confirm:true});
  $('ppMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>'}
  catch(e){$('ppMsg').textContent=e.message}}
-function tab(t){for(const x of['devices','blocked','usage','pppoe','settings'])
+function tab(t){try{localStorage.setItem('router-tab',t)}catch(e){}
+ for(const x of['devices','blocked','usage','pppoe','settings'])
  $('tab-'+x).classList.toggle('hide',x!==t);
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('act',b.dataset.t===t));
  if(t==='pppoe')loadPppoe();if(t==='devices'||t==='blocked'||t==='usage')refresh()}
@@ -926,10 +937,8 @@ async function copyDiag(){await navigator.clipboard.writeText(DIAG).catch(()=>{}
  $('setMsg').textContent='تم نسخ التشخيص (أسماء الحقول فقط).'}
 async function resetLedger(){if(!confirm('تصفير دفتر الاستهلاك؟'))return;
  await api('/api/reset-ledger',{});refresh();$('setMsg').textContent='تم التصفير.'}
-async function logout(){await api('/api/logout',{}).catch(()=>{});location.reload()}
-(async()=>{try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
- $('login').classList.add('hide');$('main').classList.remove('hide');$('nav').classList.remove('hide');
- $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';renderDevices();renderUsage(j.wan)}catch(e){}})();
+async function logout(){await api('/api/logout',{}).catch(()=>{});try{localStorage.removeItem('router-token')}catch(e){}location.reload()}
+(async()=>{try{enter(await api('/api/devices'))}catch(e){showLogin('')}})();
 </script></body></html>"""
 
 class Handler(BaseHTTPRequestHandler):
@@ -946,7 +955,8 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}")
     def _session(self):
         m = re.search(r"router_session=([^;]+)", self.headers.get("Cookie", ""))
-        s = APP.sessions.get(m.group(1)) if m else None
+        tok = m.group(1) if m else self.headers.get("X-Session", "")
+        s = APP.sessions.get(tok) if tok else None
         if s: s["last"] = time.time()
         return s  # session stays until Abdo taps logout himself
     @staticmethod
@@ -1025,7 +1035,7 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception: pass
                 token = APP.new_session(c, host, str(data.get("user", "")),
                                         str(data.get("pass", "")))
-                return self._json(200, {"ok": True, "model": model},
+                return self._json(200, {"ok": True, "model": model, "token": token},
                     cookie=f"router_session={token}; HttpOnly; Path=/; SameSite=Strict")
             except Exception as e:
                 return self._json(401, {"error": str(e)})

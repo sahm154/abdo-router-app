@@ -136,6 +136,7 @@ assert em.endswith(b"\x00hello")
 code,j = api("/api/login",{"host":f"127.0.0.1:{mock.server_address[1]}",
                            "user":"admin","pass":"secret123"})
 assert code == 200 and j["model"] == "VMG3625-T50B", (code,j)
+assert j.get("token"), j  # token persisted in localStorage by UI
 assert STATE["logins"] >= 1 and STATE["logouts"] < STATE["logins"], STATE  # session held, no auto-logout
 STATE["stale_once"] = True  # session dies mid-fetch (iOS suspend): auto re-login
 code,j = api("/api/devices"); assert code == 200, j
@@ -144,6 +145,8 @@ assert d["usage"]["all"] == 0, d["usage"]          # first sighting = baseline
 code,j = api("/api/devices")
 assert j["devices"][0]["usage"]["all"] > 0, j["devices"][0]["usage"]  # delta counted
 assert j["wan"]["all"] > 0
+cookie = ""  # internal browser reload loses cookie: saved-login auto-restore
+code,j = api("/api/devices"); assert code == 200 and j["devices"], (code,j)
 code,j = api("/api/block",{"mac":d["mac"],"blocked":True}); assert code==200,j
 code,j = api("/api/devices"); assert j["devices"][0]["blocked"] is True
 code,j = api("/api/block",{"mac":d["mac"],"blocked":False}); assert code==200,j
