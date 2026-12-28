@@ -840,6 +840,8 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
   <div class="card"><div class="name">تقسيم الجيجات</div>
  <label>إجمالي الباقة (GB)</label><input id="qTotal" type="number" min="0" step="any" inputmode="decimal">
  <label>المستخدم يدويًا (GB) — لو عدّادات الراوتر مش متاحة</label><input id="qUsed" type="number" min="0" step="any" inputmode="decimal">
+ <label>يوم التجديد الشهري (1-28، صفر = بدون تصفير تلقائي)</label><input id="qRenew" type="number" min="0" max="28" step="1" inputmode="numeric">
+ <label style="display:flex;gap:8px;align-items:center"><input id="qAutoCut" type="checkbox" style="width:auto"> قطع تلقائي: حظر الجهاز أول ما حصته تخلص</label>
  <button onclick="saveQuota()">حفظ تقسيم الجيجات</button>
  <div class="sub" id="qMsg">المتبقي بيتقسم بالتساوي على المتصلين، وتقدر تخصص لكل جهاز من تبويب الاستهلاك.</div></div>
  <div class="card"><div class="name">الإعدادات</div>
@@ -875,7 +877,7 @@ async function login(){$('loginErr').textContent='جارٍ الدخول…';
  $('nav').classList.remove('hide');$('title').textContent=j.model||'Router';refresh()}
  catch(e){$('loginErr').textContent=e.message}}
 async function refresh(){try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
- $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';BLOCKED=j.blocked||[];LINE=j.line||{};renderDevices();renderBlocked();renderUsage(j.wan);fillQuotaInputs();
+ $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';BLOCKED=j.blocked||[];LINE=j.line||{};renderDevices();renderBlocked();renderUsage(j.wan);fillQuotaInputs();checkAutoCut(j.wan);
  try{localStorage.setItem('router-known',JSON.stringify(DEV.map(d=>d.mac)));if(!KNOWN)KNOWN=new Set(DEV.map(d=>d.mac))}catch(e){}}
  catch(e){$('status').textContent=e.message}}
 let LIM={},ST={};try{LIM=JSON.parse(localStorage.getItem('router-limits')||'{}')}catch(e){}
@@ -915,12 +917,14 @@ async function applyLimit(i,down,up){const d=DEV[i],s=limState(d),btn=$('apply'+
 async function limit(i){const s=limState(DEV[i]);applyLimit(i,s.down,s.up)}
 async function resetLimit(i){const s=limState(DEV[i]);s.down=0;s.up=0;applyLimit(i,0,0)}
 
-let QUOTA={total:0,manualUsed:0,custom:{},manualDev:{}};
+let QUOTA={total:0,manualUsed:0,custom:{},manualDev:{},renewDay:0,autoCut:false,exempt:{},period:''};
 try{Object.assign(QUOTA,JSON.parse(localStorage.getItem('router-quota')||'{}'))}catch(e){}
 function saveQuotaLS(){try{localStorage.setItem('router-quota',JSON.stringify(QUOTA))}catch(e){}}
-function fillQuotaInputs(){const t=$('qTotal'),u=$('qUsed');if(t)t.value=QUOTA.total||'';if(u)u.value=QUOTA.manualUsed||''}
+function fillQuotaInputs(){const t=$('qTotal'),u=$('qUsed');if(t)t.value=QUOTA.total||'';if(u)u.value=QUOTA.manualUsed||'';
+ const r=$('qRenew'),a=$('qAutoCut');if(r)r.value=QUOTA.renewDay||'';if(a)a.checked=!!QUOTA.autoCut}
 function saveQuota(){QUOTA.total=Math.max(0,+$('qTotal').value||0);
- QUOTA.manualUsed=Math.max(0,+$('qUsed').value||0);saveQuotaLS();
+ QUOTA.manualUsed=Math.max(0,+$('qUsed').value||0);
+ QUOTA.renewDay=Math.min(28,Math.max(0,+$('qRenew').value||0));QUOTA.autoCut=$('qAutoCut').checked;saveQuotaLS();
  $('qMsg').textContent='اتحفظ. شوف التقسيم والدوائر في تبويب الاستهلاك.';refresh()}
 const QCOLORS=['#2fbf9b','#7ee2c4','#1d8f71','#a7f3d0','#34d399','#0f766e','#6ee7b7','#14b8a6'];
 function donut(pct,color,size,center,sub){const r=42,c=2*Math.PI*r,p=Math.max(0,Math.min(100,pct));
@@ -934,7 +938,29 @@ function setCustom(i,v){const d=DEV[i];if(v==='')delete QUOTA.custom[d.mac];
  else QUOTA.custom[d.mac]=Math.max(0,+v||0);saveQuotaLS();refresh()}
 function setManualDev(i,v){const d=DEV[i];if(v==='')delete QUOTA.manualDev[d.mac];
  else QUOTA.manualDev[d.mac]=Math.max(0,+v||0);saveQuotaLS();refresh()}
-function quotaHTML(wan){if(!QUOTA.total)return '<div class="card"><div class="name">تقسيم الجيجات</div><div class="sub">حط إجمالي الباقة من الإعدادات، والمتبقي هيتقسم على المتصلين وكل واحد له دايرة.</div></div>';
+function quotaPeriod(){if(!QUOTA.renewDay)return '';const d=new Date();
+ const y=d.getFullYear(),m=d.getMonth()+(d.getDate()>=QUOTA.renewDay?1:0);
+ return y+'-'+m}
+function quotaResetCheck(){const p=quotaPeriod();if(!p)return;
+ if(QUOTA.period&&QUOTA.period!==p){QUOTA.manualUsed=0;QUOTA.manualDev={}}
+ QUOTA.period=p;saveQuotaLS()}
+function setExempt(i,v){const d=DEV[i];if(v)QUOTA.exempt[d.mac]=1;else delete QUOTA.exempt[d.mac];
+ saveQuotaLS();refresh()}
+let CUTDONE=new Set();
+async function checkAutoCut(wan){if(!QUOTA.autoCut||!QUOTA.total)return;
+ const wanGB=wan.month>=0?wan.month/1073741824:-1;
+ const used=wanGB>=0?wanGB:QUOTA.manualUsed;
+ const remaining=Math.max(0,QUOTA.total-used);
+ const on=DEV.filter(d=>d.active);
+ const customSum=on.reduce((s,d)=>s+(QUOTA.custom[d.mac]||0),0);
+ const equal=Math.max(0,(remaining-customSum)/Math.max(1,on.filter(d=>!(d.mac in QUOTA.custom)).length));
+ for(const d of on){if(d.blocked||QUOTA.exempt[d.mac]||CUTDONE.has(d.mac))continue;
+  const alloc=d.mac in QUOTA.custom?QUOTA.custom[d.mac]:equal;
+  const devGB=d.usage.month>=0?d.usage.month/1073741824:-1;
+  const dUsed=devGB>=0?devGB:(QUOTA.manualDev[d.mac]||0);
+  if(alloc>0&&dUsed>=alloc){CUTDONE.add(d.mac);
+   try{await api('/api/block',{mac:d.mac,blocked:true});refresh()}catch(e){CUTDONE.delete(d.mac)}}}}
+function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="card"><div class="name">تقسيم الجيجات</div><div class="sub">حط إجمالي الباقة من الإعدادات، والمتبقي هيتقسم على المتصلين وكل واحد له دايرة.</div></div>';
  const wanGB=wan.month>=0?wan.month/1073741824:-1;
  const used=wanGB>=0?wanGB:QUOTA.manualUsed, manual=wanGB<0;
  const remaining=Math.max(0,QUOTA.total-used);
@@ -958,7 +984,8 @@ function quotaHTML(wan){if(!QUOTA.total)return '<div class="card"><div class="na
   ${donut(pct,QCOLORS[i%QCOLORS.length],118,fmtGB(left),'متبقي له')}
   <div><div class="name">${esc(NAMES[d.mac]||d.name)}</div>
   <div class="gb">نصيبه <b>${fmtGB(alloc)}</b></div>
-  <div class="gb">استهلك <b>${fmtGB(dUsed)}</b> (${pct.toFixed(0)}%)${dManual?' <span class="badge">يدوي</span>':''}</div>
+  <div class="gb">استهلك <b>${fmtGB(dUsed)}</b> (${pct.toFixed(0)}%)${dManual?' <span class="badge">يدوي</span>':''}${pct>=100?' <span class="badge">خلصت حصته</span>':pct>=80?' <span class="badge">قربت تخلص</span>':''}</div>
+  <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" style="width:auto" ${QUOTA.exempt[d.mac]?'checked':''} onchange="setExempt(${i},this.checked)"> مستثنى من القطع التلقائي</label>
   <div class="qin"><span>تخصيص GB</span><input type="number" min="0" step="any" inputmode="decimal" placeholder="${equal.toFixed(1)}" value="${d.mac in QUOTA.custom?QUOTA.custom[d.mac]:''}" onchange="setCustom(${i},this.value)"></div>
   ${dManual?`<div class="qin"><span>استهلك يدوي GB</span><input type="number" min="0" step="any" inputmode="decimal" value="${QUOTA.manualDev[d.mac]||''}" onchange="setManualDev(${i},this.value)"></div>`:''}
   </div></div></div>`}).join('')+'</div>';
