@@ -131,7 +131,7 @@ assert em.endswith(b"\x00hello")
 code,j = api("/api/login",{"host":f"127.0.0.1:{mock.server_address[1]}",
                            "user":"admin","pass":"secret123"})
 assert code == 200 and j["model"] == "VMG3625-T50B", (code,j)
-assert STATE["logouts"] >= STATE["logins"], STATE  # no hanging router session
+assert STATE["logins"] >= 1 and STATE["logouts"] < STATE["logins"], STATE  # session held, no auto-logout
 STATE["stale_once"] = True  # session dies mid-fetch (iOS suspend): auto re-login
 code,j = api("/api/devices"); assert code == 200, j
 d = j["devices"][0]; assert d["name"]=="iPhone" and not d["blocked"]
@@ -153,7 +153,8 @@ code,j = api("/api/pppoe",{"index":0,"user":"new@isp2","pass":"pw2","vlan":20,
                            "mtu":1480,"vpi":None,"vci":None,"confirm":True})
 assert code==200, j
 assert STATE["pppoe"]["Username"]=="new@isp2" and STATE["pppoe"]["MaxMRUSize"]==1480
-assert STATE["logouts"] >= STATE["logins"], STATE
+code,j = api("/api/logout",{}); assert code==200,j
+assert STATE["logouts"] >= 1, STATE  # only Abdo's logout button ends it
 # ledger delta unit: reset handling
 led = S.Ledger(os.path.join(tmp,"l2.json"))
 led.accumulate("M",100,200); led.accumulate("M",150,260)

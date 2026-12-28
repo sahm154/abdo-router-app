@@ -794,7 +794,6 @@ async function copyDiag(){await navigator.clipboard.writeText(DIAG).catch(()=>{}
 async function resetLedger(){if(!confirm('تصفير دفتر الاستهلاك؟'))return;
  await api('/api/reset-ledger',{});refresh();$('setMsg').textContent='تم التصفير.'}
 async function logout(){await api('/api/logout',{}).catch(()=>{});location.reload()}
-addEventListener('pagehide',()=>{navigator.sendBeacon&&navigator.sendBeacon('/api/logout-beacon','{}')});
 (async()=>{try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
  $('login').classList.add('hide');$('main').classList.remove('hide');$('nav').classList.remove('hide');
  $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';renderDevices();renderUsage(j.wan)}catch(e){}})();
@@ -815,16 +814,15 @@ class Handler(BaseHTTPRequestHandler):
     def _session(self):
         m = re.search(r"router_session=([^;]+)", self.headers.get("Cookie", ""))
         s = APP.sessions.get(m.group(1)) if m else None
-        if s and time.time() - s.get("last", 0) > 300:  # idle 5 min: drop creds
-            s["client"].logout(); APP.sessions.pop(m.group(1), None); return None
         if s: s["last"] = time.time()
-        return s
+        return s  # session stays until Abdo taps logout himself
     @staticmethod
     def _with_router(s, fn):
-        """login -> do -> logout, always: never leave a router session hanging."""
-        c = s["client"]; c.login(s["user"], s["pass"])
-        try: return fn(c)
-        finally: c.logout()
+        """Reuse the live router session; re-login only if it went stale.
+        No auto-logout: Abdo ends the session with the logout button."""
+        c = s["client"]
+        if not c.session_key: c.login(s["user"], s["pass"])
+        return fn(c)
     def do_GET(self):
         if self.path == "/":
             body = UI.encode()
@@ -874,7 +872,6 @@ class Handler(BaseHTTPRequestHandler):
                     model = str(st.get("ModelName", st.get("ProductClass",
                                 st.get("X_ZYXEL_ModelName", ""))))
                 except Exception: pass
-                finally: c.logout()  # verified; do not hold the router session
                 token = APP.new_session(c, host, str(data.get("user", "")),
                                         str(data.get("pass", "")))
                 return self._json(200, {"ok": True, "model": model},
