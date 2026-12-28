@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Router iPhone (a-Shell) — stdlib only, single file. Serves Arabic RTL UI on 127.0.0.1 and proxies
 to a Zyxel DAL router (same protocol as Router 4.0 Android).
-Password lives only in RAM; never written to disk or logs.
+Login is saved only on this iPhone in ~/Documents/router-login.json (Abdo's choice); never logged.
 Ledger persists in ~/Documents. No threads/forks: usage polls on refresh
 and every 60s while the page is open; iOS suspends a-Shell in background.
 """
@@ -13,6 +13,27 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 _DOCS = os.path.expanduser("~/Documents")
 LEDGER_FILE = os.path.join(_DOCS if os.path.isdir(_DOCS) else HERE, "router-usage-ledger.json")
+LOGIN_FILE = os.environ.get("ROUTER_LOGIN_FILE", os.path.join(
+    _DOCS if os.path.isdir(_DOCS) else HERE, "router-login.json"))
+
+def load_saved_login():
+    try:
+        d = json.load(open(LOGIN_FILE, encoding="utf-8"))
+        if d.get("host") and d.get("user") and d.get("pass"): return d
+    except Exception: pass
+    return None
+def save_saved_login(host, user, password):
+    try:
+        tmp = LOGIN_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"host": host, "user": user, "pass": password}, f)
+        try: os.chmod(tmp, 0o600)
+        except OSError: pass
+        os.replace(tmp, LOGIN_FILE)
+    except OSError: pass
+def forget_saved_login():
+    try: os.remove(LOGIN_FILE)
+    except OSError: pass
 PORT = int(os.environ.get("ROUTER_WEB_PORT", "8080"))
 
 # ---------------- pure-python AES-256-CBC (stdlib has no AES) ----------------
@@ -708,7 +729,7 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
 <div class="card"><label>عنوان الراوتر</label><input id="host" value="192.168.1.1" dir="ltr">
 <label>اسم المستخدم</label><input id="user" autocomplete="username">
 <label>كلمة المرور</label><input id="pass" type="password" autocomplete="current-password">
-<div class="err" id="loginErr"></div><button onclick="login()">دخول</button></div></section>
+<div class="sub">بيانات الدخول بتتحفظ على الآيفون ده بس في ملفات a-Shell عشان تدخل لوحدها كل مرة.</div><div class="err" id="loginErr"></div><button onclick="login()">دخول</button><button class="ghost hide" id="forgetBtn" onclick="forgetLogin()">نسيان بيانات الدخول</button></div></section>
 
 <section id="main" class="hide"><div class="dev"><h1 id="title">Router</h1>
 <button class="small danger" onclick="logout()">خروج</button></div><div class="sub" id="status"></div>
@@ -719,6 +740,8 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
  <div class="card"><div class="name">الإعدادات</div>
  <button class="ghost" onclick="copyDiag()">نسخ تشخيص الاستهلاك</button>
  <button class="ghost" onclick="resetLedger()">تصفير دفتر الاستهلاك</button>
+ <button class="ghost" onclick="forgetLogin()">نسيان بيانات الدخول المحفوظة</button>
+ <div class="sub">بيانات الدخول محفوظة على الآيفون ده بس في ملفات a-Shell. الخروج بيقفل الجلسة بس وبيسيبها محفوظة.</div>
  <button class="danger" onclick="logout()">تسجيل الخروج</button>
  <div class="err" id="setMsg"></div></div></div>
 </section></div>
@@ -789,9 +812,14 @@ async function resetLedger(){if(!confirm('تصفير دفتر الاستهلاك
  await api('/api/reset-ledger',{});refresh();$('setMsg').textContent='تم التصفير.'}
 setInterval(()=>{if(!$('main').classList.contains('hide'))refresh()},60000);
 async function logout(){await api('/api/logout',{}).catch(()=>{});location.reload()}
-(async()=>{try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
- $('login').classList.add('hide');$('main').classList.remove('hide');$('nav').classList.remove('hide');
- $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';renderDevices();renderUsage(j.wan)}catch(e){}})();
+async function forgetLogin(){if(!confirm('حذف بيانات الدخول المحفوظة من الآيفون؟'))return;
+ await api('/api/forget-login',{}).catch(()=>{});await api('/api/logout',{}).catch(()=>{});location.reload()}
+function enter(j){$('login').classList.add('hide');$('main').classList.remove('hide');
+ $('nav').classList.remove('hide');if(j&&j.model)$('title').textContent=j.model;refresh()}
+(async()=>{try{const j=await api('/api/devices');enter(j);return}catch(e){}
+ try{const sv=await api('/api/saved-login');if(sv.host){$('host').value=sv.host;$('user').value=sv.user;
+ $('forgetBtn').classList.remove('hide');$('loginErr').textContent='جارٍ الدخول بالبيانات المحفوظة…';
+ enter(await api('/api/saved-login',{}))}}catch(e){$('loginErr').textContent=e.message}})();
 </script></body></html>"""
 
 class Handler(BaseHTTPRequestHandler):
@@ -834,6 +862,9 @@ class Handler(BaseHTTPRequestHandler):
             try: self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError): pass
             return
+        if self.path == "/api/saved-login":
+            sv = load_saved_login()
+            return self._json(200, {"host": sv["host"], "user": sv["user"]} if sv else {})
         s = self._session()
         if not s: return self._json(401, {"error": "سجّل الدخول أولًا."})
         try:
@@ -861,6 +892,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try: data = self._body()
         except Exception: return self._json(400, {"error": "طلب غير صالح"})
+        if self.path == "/api/forget-login":
+            forget_saved_login(); return self._json(200, {"ok": True})
+        if self.path == "/api/saved-login":
+            sv = load_saved_login()
+            if not sv: return self._json(404, {"error": "لا توجد بيانات دخول محفوظة."})
+            data = {"host": sv["host"], "user": sv["user"], "pass": sv["pass"]}
+            self.path = "/api/login"
         if self.path == "/api/login":
             host = str(data.get("host", "")).strip()
             if not host: return self._json(400, {"error": "أدخل عنوان الراوتر."})
@@ -876,6 +914,7 @@ class Handler(BaseHTTPRequestHandler):
                     model = str(st.get("ModelName", st.get("ProductClass",
                                 st.get("X_ZYXEL_ModelName", ""))))
                 except Exception: pass
+                save_saved_login(host, str(data.get("user", "")), str(data.get("pass", "")))
                 token = APP.new_session(c, host, str(data.get("user", "")),
                                         str(data.get("pass", "")))
                 return self._json(200, {"ok": True, "model": model},

@@ -106,6 +106,7 @@ class Mock(BaseHTTPRequestHandler):
 mock = ThreadingHTTPServer(("127.0.0.1",0), Mock)
 threading.Thread(target=mock.serve_forever,daemon=True).start()
 S.APP.ledger = S.Ledger(os.path.join(tmp,"ledger.json"))
+S.LOGIN_FILE = os.path.join(tmp,"router-login.json")
 app = ThreadingHTTPServer(("127.0.0.1",0), S.Handler)
 threading.Thread(target=app.serve_forever,daemon=True).start()
 BASE = f"http://127.0.0.1:{app.server_address[1]}"
@@ -155,12 +156,20 @@ assert code==200, j
 assert STATE["pppoe"]["Username"]=="new@isp2" and STATE["pppoe"]["MaxMRUSize"]==1480
 code,j = api("/api/logout",{}); assert code==200,j
 assert STATE["logouts"] >= 1, STATE  # only Abdo's logout button ends it
+# saved login: persists after logout, auto-login works, forget clears it
+assert json.load(open(S.LOGIN_FILE))["user"] == "admin"
+code,j = api("/api/saved-login"); assert code==200 and j["user"]=="admin" and "pass" not in j, j
+cookie = ""
+code,j = api("/api/saved-login",{}); assert code==200, j  # auto-login from saved
+code,j = api("/api/logout",{}); assert code==200 and os.path.exists(S.LOGIN_FILE)
+code,j = api("/api/forget-login",{}); assert code==200 and not os.path.exists(S.LOGIN_FILE)
+code,j = api("/api/saved-login",{}); assert code==404, (code,j)
 # ledger delta unit: reset handling
 led = S.Ledger(os.path.join(tmp,"l2.json"))
 led.accumulate("M",100,200); led.accumulate("M",150,260)
 assert led.totals("M")["all"] == 110
 led.accumulate("M",10,20)  # counter reset
 assert led.totals("M")["all"] == 140
-# password never persisted
+# password never in ledger (only in router-login.json, Abdo's choice)
 assert "secret123" not in open(os.path.join(tmp,"ledger.json")).read()
 print("ALL MOCK TESTS PASSED")
