@@ -821,7 +821,7 @@ class ZyxelClient:
                         "index": int(o.get("Index", o.get("index", o.get("Iid", i)))),
                         "raw": o, "ssid": str(o[sk]), "ssidKey": sk,
                         "passKey": pk, "passInSecurity": bool(pk and sec and pk in sec),
-                        "band": band, "security": str(o.get("SecurityMode","")),
+                        "band": band,
                         "maxDev": o.get("MaxAssociatedDevices"),
                         "enabled": _bool_field(o, ["wlEnable"]),
                         "hidden": _bool_field(o, ["wlHide"])})
@@ -830,7 +830,7 @@ class ZyxelClient:
         self.wifi_diag = "\n".join(diag)
         return out
 
-    def update_wifi(self, info, ssid, password, security=None, max_dev=None, hide=None, enable=None):
+    def update_wifi(self, info, ssid, password, max_dev=None, hide=None, enable=None):
         if not info.get("raw") or not info.get("ssidKey"):
             raise RouterError("لم يتم التعرف على إعدادات الواي فاي في هذا الراوتر. انسخ التشخيص من الإعدادات وابعهته.")
         ssid = (ssid or "").strip()
@@ -849,22 +849,6 @@ class ZyxelClient:
             if info.get("passInSecurity"): o["Security"] = {info["passKey"]: password}
             elif info["oid"] == "wlan": o["psk_value"] = password
             else: o[info["passKey"]] = password
-        want_sec = None
-        if security in ("wpa2", "wpa2wpa3"):
-            cur = str(info["raw"].get("SecurityMode", ""))
-            if not cur:
-                raise RouterError("وضع الأمان غير معروف في هذا الراوتر، فمش هنخمن. غيّره من صفحة الراوتر.")
-            # Keep the firmware's own naming style, change only the generation.
-            if "PERSONAL" in cur.upper():
-                want_sec = "WPA2-Personal" if security == "wpa2" else "WPA2-WPA3-Personal"
-            elif "SAE" in cur.upper() or "PSK" in cur.upper():
-                want_sec = "WPA2-PSK" if security == "wpa2" else "WPA2-PSK/WPA3-SAE"
-            else:
-                want_sec = "WPA2" if security == "wpa2" else "WPA2/WPA3"
-            if want_sec.upper() != cur.upper():
-                o["SecurityMode"] = want_sec
-            else:
-                want_sec = None
         # RouterChef-style controls, only fields this firmware exposed.
         if max_dev is not None:
             if "MaxAssociatedDevices" not in info["raw"]:
@@ -882,12 +866,6 @@ class ZyxelClient:
             if chk["oid"] == info["oid"] and chk["index"] == info["index"]:
                 if chk["ssid"] != ssid:
                     raise RouterError("لم يُحفظ اسم الشبكة كما أُدخل. تحقق من صفحة الراوتر.")
-                if want_sec:
-                    got = chk.get("security","").upper()
-                    ok = "WPA2" in got and (security != "wpa2" or "WPA3" not in got)
-                    if not ok:
-                        raise RouterError("الراوتر ما طبّقش وضع الأمان المطلوب (لسه " +
-                            (chk.get("security") or "غير معروف") + "). جرّب من صفحة الراوتر.")
                 if max_dev is not None and str(chk.get("maxDev")) != str(int(max_dev)):
                     raise RouterError("الراوتر ما طبّقش أقصى عدد أجهزة. تحقق من صفحة الراوتر.")
                 if hide is not None and chk.get("hidden") is not bool(hide):
@@ -1085,16 +1063,17 @@ nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentCol
 <label>كلمة المرور</label><input id="pass" type="password" autocomplete="current-password">
 <div class="err" id="loginErr"></div><button onclick="login()">دخول</button></div></section>
 
-<section id="main" class="hide"><div class="dev"><h1 id="title">Router</h1>
-<button class="small danger" onclick="logout()">خروج</button></div><div class="sub" id="status"></div>
+<section id="main" class="hide"><div class="dev"><h1 id="title">Router</h1></div><div class="sub" id="status"></div>
 <div id="tab-devices"></div>
-<div id="tab-blocked" class="hide"></div>
-<div id="tab-settings" class="hide">
+<div id="tab-wifi" class="hide">
  <div class="card"><div class="name">الواي فاي والراوتر</div>
  <div id="wifiBox"><div class="sub">جارٍ قراءة شبكات الواي فاي…</div></div>
  <button class="danger" onclick="rebootRouter()">إعادة تشغيل الراوتر</button>
  <div class="sub">إعادة التشغيل بتقطع النت حوالي دقيقة والإعدادات بتفضل زي ما هي.</div>
  <div class="err" id="wifiMsg"></div></div>
+</div>
+<div id="tab-blocked" class="hide"></div>
+<div id="tab-settings" class="hide">
   <div class="card"><div class="name">حساب WE</div>
  <button class="ghost" onclick="window.open('https://my.te.eg','_blank')">افتح حسابي في WE لمعرفة المتبقي</button>
  <button class="ghost" onclick="window.open('https://my.te.eg','_blank')">تجديد الباقة أو شحن سعة إضافية من WE</button>
@@ -1108,6 +1087,7 @@ nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentCol
 </section></div>
 <nav id="nav" class="hide" aria-label="أقسام التطبيق"><span class="ind" id="navInd" aria-hidden="true"></span>
 <button data-t="devices" class="act" onclick="tab('devices')"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>الأجهزة</button>
+<button data-t="wifi" onclick="tab('wifi')"><svg viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/></svg>الواي فاي</button>
 <button data-t="blocked" onclick="tab('blocked')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.5 5.5l13 13"/></svg>المحظورين</button>
 <button data-t="settings" onclick="tab('settings')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2"/></svg>الإعدادات</button></nav>
 <script>
@@ -1125,7 +1105,7 @@ function enter(j){$('splash').classList.add('hide');$('login').classList.add('hi
  $('main').classList.remove('hide');$('nav').classList.remove('hide');requestAnimationFrame(moveInd);
  if(j&&j.model)$('title').textContent=j.model;
  let last='devices';try{last=localStorage.getItem('router-tab')||'devices'}catch(e){}
- if(['blocked','settings'].includes(last))tab(last);else refresh()}
+ if(['wifi','blocked','settings'].includes(last))tab(last);else refresh()}
 async function login(){$('loginErr').textContent='جارٍ الدخول…';
  try{const j=await api('/api/login',{host:$('host').value,user:$('user').value,pass:$('pass').value});
  $('pass').value='';$('splash').classList.add('hide');$('login').classList.add('hide');$('main').classList.remove('hide');
@@ -1209,20 +1189,15 @@ async function savePppoe(){if(!confirm('سيتم تغيير إعدادات ال�
  $('ppMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>'}
  catch(e){$('ppMsg').textContent=e.message}}
 let WIFI=[];
-function wifiCard(w,i){const sec=(w.security||'').toUpperCase();
- const wpa3only=sec.includes('WPA3')&&!sec.includes('WPA2');
+function wifiCard(w,i){
  return `<div class="wnet"><label>اسم الشبكة${w.band?' ('+esc(w.band)+')':''}</label>
    <input id="wfSsid${i}" value="${esc(w.ssid)}">
    <label>كلمة المرور (اتركها فارغة للإبقاء على الحالية)</label>
    <input id="wfPass${i}" type="password" ${w.hasPass?'':'disabled placeholder="غير معروفة في هذا الراوتر"'}>
-   <div class="sub">الأمان: <b>${esc(w.security||'غير معروف')}</b>${w.maxDev?' · أقصى أجهزة: <b>'+esc(w.maxDev)+'</b>':''}</div>
-   ${wpa3only?'<div class="sub">WPA3 بس ممكن يرفض موبايلات قديمة. اختار وضعًا أوسع توافقًا:</div>':'<label>وضع الأمان (اختياري)</label>'}
-   <input type="hidden" id="wfSec${i}" value="">
-   <div class="secrow"><button type="button" class="ghost small" onclick="pickSec(${i},'wpa2',this)">WPA2</button><button type="button" class="ghost small" onclick="pickSec(${i},'wpa2wpa3',this)">WPA2 + WPA3</button></div>
+   ${w.maxDev?'<div class="sub">أقصى أجهزة: <b>'+esc(w.maxDev)+'</b></div>':''}
    ${w.maxDev!=null?`<label>أقصى عدد أجهزة متصلة</label><input id="wfMax${i}" type="number" min="1" max="64" inputmode="numeric" value="${esc(w.maxDev)}">`:''}
    <div class="secrow">${w.hidden!=null?`<label style="display:flex;gap:8px;align-items:center;flex:1"><input id="wfHide${i}" type="checkbox" style="width:auto" ${w.hidden?'checked':''}> إخفاء الشبكة</label>`:''}${w.enabled!=null?`<label style="display:flex;gap:8px;align-items:center;flex:1"><input id="wfEnable${i}" type="checkbox" style="width:auto" ${w.enabled?'checked':''}> الشبكة شغالة</label>`:''}</div>
    <button class="ghost" onclick="saveWifi(${i})">حفظ الشبكة دي</button></div>`}
-function pickSec(i,v,btn){const h=$('wfSec'+i);h.value=h.value===v?'':v;btn.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('act',!!h.value&&b===btn))}
 async function loadWifi(){const el=$('wifiBox');if(!el)return;
  try{const j=await api('/api/wifi');WIFI=j.networks;if(j.diag)DIAG=j.diag;
   if(!WIFI.length){el.innerHTML='<div class="sub">لم يتم التعرف على إعدادات الواي فاي في هذا الراوتر لسه. انسخ التشخيص من تحت وابعهته عشان نربط حقول راوترك الحقيقية.</div>';return}
@@ -1232,9 +1207,9 @@ async function loadWifi(){const el=$('wifiBox');if(!el)return;
    (others.length?`<details class="wmore"><summary>شبكات تانية (${others.length})</summary>`+
     others.map(([w,i])=>wifiCard(w,i)).join('')+'</details>':'')}
  catch(e){el.innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
-async function saveWifi(i){if(!confirm('تغيير الواي فاي هيفصل كل الأجهزة وهتحتاج توصل بالاسم/كلمة المرور الجديدة. متابعة؟'))return;
+async function saveWifi(i){let warn='تغيير الواي فاي هيفصل كل الأجهزة وهتحتاج توصل بالاسم/كلمة المرور الجديدة.';if($('wfEnable'+i)&&!$('wfEnable'+i).checked)warn='تحذير: الشبكة دي هتتقفل وكل الأجهزة هتفصل عنها.';else if($('wfHide'+i)&&$('wfHide'+i).checked)warn='تحذير: اسم الشبكة هيختفي ومش هيظهر في البحث.';if(!confirm(warn+' متابعة؟'))return;
  $('wifiMsg').textContent='جارٍ الحفظ والتحقق…';
- try{await api('/api/wifi',{index:i,ssid:$('wfSsid'+i).value,pass:$('wfPass'+i).value,security:$('wfSec'+i).value,maxDev:$('wfMax'+i)?+$('wfMax'+i).value:null,hide:$('wfHide'+i)?$('wfHide'+i).checked:null,enable:$('wfEnable'+i)?$('wfEnable'+i).checked:null,confirm:true});
+ try{await api('/api/wifi',{index:i,ssid:$('wfSsid'+i).value,pass:$('wfPass'+i).value,maxDev:$('wfMax'+i)?+$('wfMax'+i).value:null,hide:$('wfHide'+i)?$('wfHide'+i).checked:null,enable:$('wfEnable'+i)?$('wfEnable'+i).checked:null,confirm:true});
   $('wifiMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>';loadWifi()}
  catch(e){$('wifiMsg').textContent=e.message}}
 async function rebootRouter(){if(!confirm('إعادة تشغيل الراوتر؟ النت هيقطع حوالي دقيقة.'))return;
@@ -1248,13 +1223,13 @@ function moveInd(){const b=document.querySelector('nav button.act'),i=$('navInd'
  i.style.transform='translateX('+(b.offsetLeft+14)+'px)'}
 function tab(t){if(t==='pppoe')t='settings';try{localStorage.setItem('router-tab',t)}catch(e){}
  SCROLL[CUR]=window.scrollY;CUR=t;
- for(const x of['devices','blocked','settings']){const el=$('tab-'+x);
+ for(const x of['devices','wifi','blocked','settings']){const el=$('tab-'+x);
   el.classList.toggle('hide',x!==t);el.classList.remove('enter');
   if(x===t){void el.offsetWidth;el.classList.add('enter')}}
  document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.t===t;
   b.classList.toggle('act',on);b.setAttribute('aria-current',on?'page':'false')});
  moveInd();window.scrollTo(0,SCROLL[t]||0);
- if(t==='settings')loadWifi();if(t==='devices'||t==='blocked')refresh()}
+ if(t==='wifi')loadWifi();if(t==='devices'||t==='blocked')refresh()}
 window.addEventListener('resize',moveInd)
 async function copyDiag(){await navigator.clipboard.writeText(DIAG).catch(()=>{});
  $('setMsg').textContent='تم نسخ التشخيص (أسماء الحقول فقط).'}
@@ -1343,7 +1318,7 @@ class Handler(BaseHTTPRequestHandler):
                     nets = c.wifi_networks(); s["wifi"] = nets
                     return {"networks": [
                         {"ssid": n["ssid"], "band": n["band"],
-                         "security": n.get("security",""), "maxDev": n.get("maxDev"),
+                         "maxDev": n.get("maxDev"),
                          "enabled": n.get("enabled"), "hidden": n.get("hidden"),
                          "hasPass": bool(n["passKey"])} for n in nets],
                         "diag": (c.diag + "\n" + c.wifi_diag).strip()}
@@ -1419,7 +1394,6 @@ class Handler(BaseHTTPRequestHandler):
                         raise RouterError("لم يتم التعرف على إعدادات الواي فاي. انسخ التشخيص وابعهته.")
                     c.update_wifi(nets[idx], str(data.get("ssid", "")),
                                   str(data.get("pass", "")),
-                                  str(data.get("security", "")) or None,
                                   data.get("maxDev"), data.get("hide"),
                                   data.get("enable"))
                     s["wifi"] = None

@@ -336,7 +336,7 @@ c9=S.ZyxelClient("192.168.1.1"); sent9={}
 c9.dal_write=lambda m,oid,idx,data: sent9.update(data=data)
 c9.wifi_networks=lambda:[{"oid":"wlan","index":1,"ssid":"New","security":"WPA2-Personal","maxDev":10,"hidden":True,"enabled":False}]
 info9={"oid":"wlan","index":1,"raw":{"Index":1,"SSID":"Old","MaxAssociatedDevices":32,"wlHide":False,"wlEnable":True},"ssidKey":"SSID","passKey":None}
-c9.update_wifi(info9,"New","",None,10,True,False)
+c9.update_wifi(info9,"New","",10,True,False)
 assert sent9["data"]=={"Index":1,"SSID":"New","MaxAssociatedDevices":10,"wlHide":True,"wlEnable":False}, sent9
 print("PONYTAIL 1-5 TESTS PASSED")
 
