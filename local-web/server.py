@@ -798,7 +798,7 @@ class ZyxelClient:
                     sk = next((k for k in ("SSID","Ssid","ssid","X_ZYXEL_SSID",
                         "WirelessNetworkName") if str(o.get(k,"")).strip()), None)
                     if not sk: continue
-                    pk = next((k for k in ("KeyPassphrase","PreSharedKey","PSK",
+                    pk = next((k for k in ("psk_value","PskDisplay","KeyPassphrase","PreSharedKey","PSK",
                         "Psk","wifiPassword","WpaPsk","WPAPSK","Passphrase",
                         "Password","X_ZYXEL_KeyPassphrase") if k in o), None)
                     # TR-181: password may live in nested Security object
@@ -837,6 +837,7 @@ class ZyxelClient:
             if not info["passKey"]:
                 raise RouterError("لا يوجد حقل معروف لكلمة مرور الواي فاي في هذا الراوتر. انسخ التشخيص وابعهته.")
             if info.get("passInSecurity"): o["Security"] = {info["passKey"]: password}
+            elif info["oid"] == "wlan": o["psk_value"] = password
             else: o[info["passKey"]] = password
         self.dal_write("PUT", info["oid"], info["index"], o)
         for chk in self.wifi_networks():
