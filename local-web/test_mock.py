@@ -265,3 +265,20 @@ code,j = api("/api/wifi",{"index":0,"ssid":"AbdoWiFi","pass":"short","confirm":T
 assert code == 502, (code,j)  # <8 chars rejected honestly
 code,j = api("/api/reboot",{}); assert code == 400, (code,j)  # confirm required
 code,j = api("/api/reboot",{"confirm":True}); assert code==200 and STATE["reboots"]==1, (code,j,STATE)
+
+# --- Ponytail must-fix 1-5 (quota/wifi/reboot) ---
+src=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"server.py"),encoding="utf-8").read()
+assert src.count("(QUOTA.total-customSum)") == 2 and "(remaining-customSum)" not in src
+assert "/iphone/i.test(d.name)" in src and "pendingUnblock=Object.keys(QUOTA.cutBlocked" in src
+assert "لو النت ما قطعش خلال دقيقة يبقى الراوتر ما نفذش" in src
+c=S.ZyxelClient("192.168.1.1"); sent={}
+c.dal_write=lambda m,oid,idx,data: sent.update(data=data)
+c.wifi_networks=lambda:[{"oid":"wlan","index":1,"ssid":"New"}]
+info={"oid":"wlan","index":None,"raw":{"SSID":"Old"},"ssidKey":"SSID","passKey":None}
+try:
+    c.update_wifi(info,"New",""); assert False
+except S.RouterError: pass
+info["index"]=1; info["raw"]={"Index":1,"SSID":"Old","Extra":"x"}
+c.update_wifi(info,"New","")
+assert sent["data"]=={"Index":1,"SSID":"New"}, sent
+print("PONYTAIL 1-5 TESTS PASSED")

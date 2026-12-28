@@ -630,7 +630,7 @@ class ZyxelClient:
                         "X_ZYXEL_PPPUsername","PPPoEUsername","AccountName") if k in o), None)
                     if not uk: continue
                     def key(*names): return next((k for k in names if k in o), None)
-                    info = {"oid": oid, "index": int(o.get("Index", o.get("index", o.get("Iid", i)))), "raw": o,
+                    info = {"oid": oid, "index": int(o[next(k for k in ("Index","index","Iid") if k in o)]) if any(k in o for k in ("Index","index","Iid")) else None, "raw": o,
                         "name": str(o.get("Name", o.get("X_ZYXEL_InterfaceName", "WAN"))),
                         "user": str(o.get(uk, "")), "userKey": uk,
                         "passKey": key("pppPassword","PPPPassword","Password","PPPoEPassword","X_ZYXEL_PPPPassword"),
@@ -730,19 +730,15 @@ class ZyxelClient:
             raise RouterError("اسم الشبكة من 1 إلى 32 حرفًا.")
         if password and not (8 <= len(password) <= 63):
             raise RouterError("كلمة مرور الواي فاي من 8 إلى 63 حرفًا، أو اتركها فارغة للإبقاء على الحالية.")
-        o = copy.deepcopy(info["raw"]); o[info["ssidKey"]] = ssid
-        # Never send a masked/empty password back (same guard as PPPoE).
-        for k in list(o):
-            if any(x in k.lower() for x in ("password","passwd","passphrase","preshared","psk")):
-                del o[k]
-        if isinstance(o.get("Security"), dict):
-            for k in list(o["Security"]):
-                if any(x in k.lower() for x in ("password","passphrase","preshared","psk")):
-                    del o["Security"][k]
+        if info.get("index") is None:
+            raise RouterError("رقم الشبكة غير مؤكد من الراوتر، فمش هنخمن. انسخ التشخيص من الإعدادات وابعهته.")
+        # Minimal payload: index keys + SSID (+ new password only).
+        o = {k: info["raw"][k] for k in ("Index","index","Iid") if k in info["raw"]}
+        o[info["ssidKey"]] = ssid
         if password and set(password) != {"*"}:
             if not info["passKey"]:
                 raise RouterError("لا يوجد حقل معروف لكلمة مرور الواي فاي في هذا الراوتر. انسخ التشخيص وابعهته.")
-            if info.get("passInSecurity"): o["Security"][info["passKey"]] = password
+            if info.get("passInSecurity"): o["Security"] = {info["passKey"]: password}
             else: o[info["passKey"]] = password
         self.dal_write("PUT", info["oid"], info["index"], o)
         for chk in self.wifi_networks():
@@ -1002,14 +998,17 @@ async function applyLimit(i,down,up){const d=DEV[i],s=limState(d),btn=$('apply'+
 async function limit(i){const s=limState(DEV[i]);applyLimit(i,s.down,s.up)}
 async function resetLimit(i){const s=limState(DEV[i]);s.down=0;s.up=0;applyLimit(i,0,0)}
 
-let QUOTA={total:0,manualUsed:0,custom:{},manualDev:{},renewDay:0,autoCut:false,exempt:{},period:''};
+let QUOTA={total:0,manualUsed:0,custom:{},manualDev:{},renewDay:0,autoCut:false,exempt:{},period:'',cutBlocked:{},pendingUnblock:[]};
 try{Object.assign(QUOTA,JSON.parse(localStorage.getItem('router-quota')||'{}'))}catch(e){}
 function saveQuotaLS(){try{localStorage.setItem('router-quota',JSON.stringify(QUOTA))}catch(e){}}
 function fillQuotaInputs(){const t=$('qTotal'),u=$('qUsed');if(t)t.value=QUOTA.total||'';if(u)u.value=QUOTA.manualUsed||'';
  const r=$('qRenew'),a=$('qAutoCut');if(r)r.value=QUOTA.renewDay||'';if(a)a.checked=!!QUOTA.autoCut}
 function saveQuota(){QUOTA.total=Math.max(0,+$('qTotal').value||0);
  QUOTA.manualUsed=Math.max(0,+$('qUsed').value||0);
- QUOTA.renewDay=Math.min(28,Math.max(0,+$('qRenew').value||0));QUOTA.autoCut=$('qAutoCut').checked;saveQuotaLS();
+ QUOTA.renewDay=Math.min(28,Math.max(0,+$('qRenew').value||0));
+ const wantCut=$('qAutoCut').checked;
+ if(wantCut&&!QUOTA.autoCut&&!confirm('تشغيل القطع التلقائي؟ اللي يخلص حصته هيتحظر من الراوتر. جهازك الحالي (iPhone) مستثنى تلقائيًا.')){$('qAutoCut').checked=false;return}
+ QUOTA.autoCut=wantCut;saveQuotaLS();
  $('qMsg').textContent='اتحفظ. شوف التقسيم والدوائر في تبويب الاستهلاك.';refresh()}
 const QCOLORS=['#2fbf9b','#7ee2c4','#1d8f71','#a7f3d0','#34d399','#0f766e','#6ee7b7','#14b8a6'];
 function donut(pct,color,size,center,sub){const r=42,c=2*Math.PI*r,p=Math.max(0,Math.min(100,pct));
@@ -1027,31 +1026,37 @@ function quotaPeriod(){if(!QUOTA.renewDay)return '';const d=new Date();
  const y=d.getFullYear(),m=d.getMonth()+(d.getDate()>=QUOTA.renewDay?1:0);
  return y+'-'+m}
 function quotaResetCheck(){const p=quotaPeriod();if(!p)return;
- if(QUOTA.period&&QUOTA.period!==p){QUOTA.manualUsed=0;QUOTA.manualDev={}}
+ if(QUOTA.period&&QUOTA.period!==p){QUOTA.manualUsed=0;QUOTA.manualDev={};
+  QUOTA.pendingUnblock=Object.keys(QUOTA.cutBlocked||{});QUOTA.cutBlocked={};CUTDONE.clear()}
  QUOTA.period=p;saveQuotaLS()}
 function setExempt(i,v){const d=DEV[i];if(v)QUOTA.exempt[d.mac]=1;else delete QUOTA.exempt[d.mac];
  saveQuotaLS();refresh()}
 let CUTDONE=new Set();
-async function checkAutoCut(wan){if(!QUOTA.autoCut||!QUOTA.total)return;
+async function checkAutoCut(wan){
+ if(QUOTA.pendingUnblock&&QUOTA.pendingUnblock.length){
+  for(const mac of[...QUOTA.pendingUnblock]){
+   try{await api('/api/block',{mac,blocked:false});
+    QUOTA.pendingUnblock=QUOTA.pendingUnblock.filter(m=>m!==mac)}catch(e){}}
+  saveQuotaLS();if(!QUOTA.pendingUnblock.length)refresh()}
+ if(!QUOTA.autoCut||!QUOTA.total)return;
  const wanGB=wan.month>=0?wan.month/1073741824:-1;
  const used=wanGB>=0?wanGB:QUOTA.manualUsed;
- const remaining=Math.max(0,QUOTA.total-used);
  const on=DEV.filter(d=>d.active);
  const customSum=on.reduce((s,d)=>s+(QUOTA.custom[d.mac]||0),0);
- const equal=Math.max(0,(remaining-customSum)/Math.max(1,on.filter(d=>!(d.mac in QUOTA.custom)).length));
- for(const d of on){if(d.blocked||QUOTA.exempt[d.mac]||CUTDONE.has(d.mac))continue;
+ const equal=Math.max(0,(QUOTA.total-customSum)/Math.max(1,on.filter(d=>!(d.mac in QUOTA.custom)).length));
+ for(const d of on){if(d.blocked||QUOTA.exempt[d.mac]||CUTDONE.has(d.mac)||/iphone/i.test(d.name))continue;
   const alloc=d.mac in QUOTA.custom?QUOTA.custom[d.mac]:equal;
   const devGB=d.usage.month>=0?d.usage.month/1073741824:-1;
   const dUsed=devGB>=0?devGB:(QUOTA.manualDev[d.mac]||0);
   if(alloc>0&&dUsed>=alloc){CUTDONE.add(d.mac);
-   try{await api('/api/block',{mac:d.mac,blocked:true});refresh()}catch(e){CUTDONE.delete(d.mac)}}}}
-function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="card"><div class="name">تقسيم الجيجات</div><div class="sub">حط إجمالي الباقة من الإعدادات، والمتبقي هيتقسم على المتصلين وكل واحد له دايرة.</div></div>';
+   try{await api('/api/block',{mac:d.mac,blocked:true});QUOTA.cutBlocked[d.mac]=1;saveQuotaLS();refresh()}catch(e){CUTDONE.delete(d.mac)}}}}
+function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="card"><div class="name">تقسيم الجيجات</div><div class="sub">حط إجمالي الباقة من الإعدادات، والباقة هتتقسم على المتصلين وكل واحد له دايرة.</div></div>';
  const wanGB=wan.month>=0?wan.month/1073741824:-1;
  const used=wanGB>=0?wanGB:QUOTA.manualUsed, manual=wanGB<0;
  const remaining=Math.max(0,QUOTA.total-used);
  const on=DEV.filter(d=>d.active), n=Math.max(1,on.length);
  const customSum=on.reduce((s,d)=>s+(QUOTA.custom[d.mac]||0),0);
- const equal=Math.max(0,(remaining-customSum)/Math.max(1,on.filter(d=>!(d.mac in QUOTA.custom)).length));
+ const equal=Math.max(0,(QUOTA.total-customSum)/Math.max(1,on.filter(d=>!(d.mac in QUOTA.custom)).length));
  const totalPct=QUOTA.total?used/QUOTA.total*100:0;
  let h=`<div class="card"><div class="name">النت الكلي</div><div class="donutWrap">
  ${donut(totalPct,'#2fbf9b',150,fmtGB(remaining),'متبقي')}
@@ -1070,7 +1075,7 @@ function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="ca
   <div><div class="name">${esc(NAMES[d.mac]||d.name)}</div>
   <div class="gb">نصيبه <b>${fmtGB(alloc)}</b></div>
   <div class="gb">استهلك <b>${fmtGB(dUsed)}</b> (${pct.toFixed(0)}%)${dManual?' <span class="badge">يدوي</span>':''}${pct>=100?' <span class="badge">خلصت حصته</span>':pct>=80?' <span class="badge">قربت تخلص</span>':''}</div>
-  <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" style="width:auto" ${QUOTA.exempt[d.mac]?'checked':''} onchange="setExempt(${i},this.checked)"> مستثنى من القطع التلقائي</label>
+  <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" style="width:auto" ${QUOTA.exempt[d.mac]?'checked':''} onchange="setExempt(${i},this.checked)"> مستثنى من القطع التلقائي</label>${/iphone/i.test(d.name)?' <span class="badge">جهازك الحالي — مستثنى تلقائيًا</span>':''}
   <div class="qin"><span>تخصيص GB</span><input type="number" min="0" step="any" inputmode="decimal" placeholder="${equal.toFixed(1)}" value="${d.mac in QUOTA.custom?QUOTA.custom[d.mac]:''}" onchange="setCustom(${i},this.value)"></div>
   ${dManual?`<div class="qin"><span>استهلك يدوي GB</span><input type="number" min="0" step="any" inputmode="decimal" value="${QUOTA.manualDev[d.mac]||''}" onchange="setManualDev(${i},this.value)"></div>`:''}
   </div></div></div>`}).join('')+'</div>';
@@ -1131,7 +1136,7 @@ async function saveWifi(i){if(!confirm('تغيير الواي فاي هيفصل 
 async function rebootRouter(){if(!confirm('إعادة تشغيل الراوتر؟ النت هيقطع حوالي دقيقة.'))return;
  $('wifiMsg').textContent='جارٍ إرسال أمر إعادة التشغيل…';
  try{await api('/api/reboot',{confirm:true});
-  $('wifiMsg').innerHTML='<span class="ok">اترسل أمر إعادة التشغيل. استنى دقيقة وبعدين افتح التطبيق تاني.</span>'}
+  $('wifiMsg').innerHTML='<span class="ok">اترسل الأمر. لو النت ما قطعش خلال دقيقة يبقى الراوتر ما نفذش، جرّب من صفحة الراوتر.</span>'}
  catch(e){$('wifiMsg').textContent=e.message}}
 function tab(t){try{localStorage.setItem('router-tab',t)}catch(e){}
  for(const x of['devices','blocked','usage','pppoe','settings'])

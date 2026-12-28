@@ -296,3 +296,22 @@ if "def poll_loop" in src:
     assert "شبكة موثوقة" in src
 print("PONYTAIL MUST-FIX TESTS PASSED")
 print("ALL MOCK TESTS PASSED")
+
+# --- Ponytail must-fix 1-5 (quota/wifi/reboot) ---
+src=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"router-iphone.py"),encoding="utf-8").read()
+assert src.count("(QUOTA.total-customSum)") == 2 and "(remaining-customSum)" not in src  # 1 share from total
+assert "/iphone/i.test(d.name)" in src and "مستثنى تلقائيًا" in src  # 2 self exempt
+assert "pendingUnblock=Object.keys(QUOTA.cutBlocked" in src  # 3 renewal unblocks auto-cut only
+assert "لو النت ما قطعش خلال دقيقة يبقى الراوتر ما نفذش" in src  # 4 honest reboot
+# 5 wifi: no router index -> refuse; minimal payload only
+c=S.ZyxelClient("192.168.1.1"); sent={}
+c.dal_write=lambda m,oid,idx,data: sent.update(m=m,oid=oid,idx=idx,data=data)
+c.wifi_networks=lambda:[{"oid":"wlan","index":1,"ssid":"New"}]
+info={"oid":"wlan","index":None,"raw":{"SSID":"Old","Extra":"x"},"ssidKey":"SSID","passKey":None}
+try:
+    c.update_wifi(info,"New",""); assert False, "index None must refuse"
+except S.RouterError: pass
+info["index"]=1; info["raw"]={"Index":1,"SSID":"Old","Extra":"x","Security":{"KeyPassphrase":"****"}}
+c.update_wifi(info,"New","")
+assert sent["data"]=={"Index":1,"SSID":"New"}, sent  # minimal, no masked pass, no extras
+print("PONYTAIL 1-5 TESTS PASSED")
