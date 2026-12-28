@@ -271,7 +271,7 @@ class ZyxelClient:
         self.user = ""; self.password = ""  # RAM only, for auto re-login
         self.host_key = h
         self.wan_sent = -1; self.wan_received = -1; self.diag = ""; self.usage_note = ""
-        self.pppoe_diag = ""; self.wifi_diag = ""
+        self.pppoe_diag = ""; self.wifi_diag = ""; self._hosts = {}
 
     def send(self, path, method, body=None, timeout=8):
         req = urllib.request.Request(self.base + path, method=method,
@@ -429,7 +429,10 @@ class ZyxelClient:
         if self._stale(res) and method != "POST":
             self.relogin(); res = once()
         if res.get("result") != "ZCFG_SUCCESS":
-            raise RouterError("الراوتر رفض العملية: " + str(res.get("result", "unknown")))
+            r = str(res.get("result", "unknown"))
+            if "INVALID_PARAM" in r:
+                raise RouterError("الراوتر رفض القيمة المرسلة. حدّث القائمة وحاول مرة كمان، ولو استمرت انسخ التشخيص من الإعدادات وابعهته.")
+            raise RouterError("الراوتر رفض العملية. حدّث وحاول مرة كمان.")
         return res
 
     def devices(self):
@@ -452,6 +455,10 @@ class ZyxelClient:
             act = _bool_field(h, ["Active","X_ZYXEL_Active","IsActive","Connected",
                                   "Online","Status","ConnectionStatus"])
             d["active"] = act if act is not None else bool(d["ip"])
+            bf = _bool_field(h, ["Internet_Blocking_Enable"])
+            if bf is not None: d["net_blocked"] = bf
+            if "Internet_Blocking_Enable" in h:
+                self._hosts[mac] = h
             s, r = _counter_pair(h)
             if s >= 0: d["sent"] = s
             if r >= 0: d["received"] = r
@@ -528,36 +535,93 @@ class ZyxelClient:
 
     def block_rules(self):
         out = []
-        for r in _objects_of(self.dal_get("firewall_acl")) or []:
-            out.append({"name": str(r.get("Name","")),
-                        "mac": str(r.get("MACAddress","")).upper(),
-                        "index": int(r.get("Index", -1)),
-                        "enabled": bool(_bool_field(r, ["Enable","Enabled","Active"])),
-                        "order": int(r.get("Order", 0)),
-                        "target": str(r.get("Target",""))})
+        try:
+            for r in _objects_of(self.dal_get("firewall_acl")) or []:
+                out.append({"name": str(r.get("Name","")),
+                            "mac": str(r.get("MACAddress","")).upper(),
+                            "index": int(r.get("Index", -1)),
+                            "enabled": bool(_bool_field(r, ["Enable","Enabled","Active"])),
+                            "order": int(r.get("Order", 0)),
+                            "target": str(r.get("Target",""))})
+        except Exception:
+            pass
         return out
 
-    def block(self, mac):
+    def _host_blocked(self, mac):
+        objs = []; _collect(self.dal_get("lanhosts"), objs)
+        for h in objs:
+            if _mac_of(h) == mac.upper() and "Internet_Blocking_Enable" in h:
+                self._hosts[mac.upper()] = h
+                return bool(_bool_field(h, ["Internet_Blocking_Enable"]))
+        return None
+
+    def set_block(self, mac, blocked):
+        """Real VMG3625: lanhosts carries Internet_Blocking_Enable per host
+        (the GUI 'Internet Blocking' toggle). Firewall-rule creation is
+        rejected with ZCFG_INVALID_PARAM_VALUE on this firmware, so use
+        the host toggle first, verify by re-read, firewall only as fallback."""
+        mac = mac.upper()
+        if self._host_blocked(mac) is blocked:
+            if not blocked: self._delete_block_rules(mac)
+            return
+        host = self._hosts.get(mac, {})
+        attempts = []
+        if host:
+            full = {k: v for k, v in host.items()
+                    if not isinstance(v, (dict, list))}
+            full["Internet_Blocking_Enable"] = blocked
+            attempts.append(full)
+        attempts.append({"PhysAddress": mac,
+                         "Internet_Blocking_Enable": blocked})
+        last = None
+        for payload in attempts:
+            try:
+                self.dal_write("PUT", "lanhosts", None, payload)
+            except Exception as e:
+                last = e; continue
+            if self._host_blocked(mac) is blocked:
+                if not blocked: self._delete_block_rules(mac)
+                return
+            last = RouterError("لم يتغير الحظر على الراوتر.")
+        if blocked:
+            try:
+                self._firewall_block(mac); return
+            except Exception:
+                pass
+        raise last or RouterError("تعذر تنفيذ الحظر على هذا الراوتر. انسخ التشخيص من الإعدادات وابعهته.")
+
+    def _firewall_block(self, mac):
         rules = self.block_rules()
         for r in rules:
-            if r["enabled"] and r["mac"] == mac.upper() and \
+            if r["enabled"] and r["mac"] == mac and \
                r["name"].startswith(("RouterBlock-", "AbdoBlock-")): return
         self.dal_write("POST", "firewall_acl", None, {
             "Enable": True, "Name": "RouterBlock-" + mac.replace(":", ""),
             "Interface": "ALL", "Order": max([r["order"] for r in rules], default=0) + 1,
             "Target": "Drop", "IPVersion": "IPv4", "SourceIP": "", "SourceMask": "32",
-            "MACAddress": mac.upper(), "DestIP": "", "DestMask": "32",
+            "MACAddress": mac, "DestIP": "", "DestMask": "32",
             "X_ZYXEL_ServiceIndex": 0, "Direction": "LAN_TO_WAN",
             "X_ZYXEL_ScheduleRule": "", "Protocol": "ALL", "SourcePort": -1,
             "SourcePortRangeMax": -1, "DestPort": -1, "DestPortRangeMax": -1,
             "IPv6header": "", "IPv6headertypes": ""})
 
-    def unblock(self, mac, index=None):
+    def _delete_block_rules(self, mac, index=None):
         for r in self.block_rules():
             if (index is not None and r["index"] == index) or \
                (r["mac"] == mac.upper() and r["name"].startswith(("RouterBlock-","AbdoBlock-"))):
-                if r["index"] < 0: raise RouterError("القاعدة بلا معرّف. حدّث القائمة.")
-                self.dal_write("DELETE", "firewall_acl", r["index"], {})
+                if r["index"] >= 0:
+                    try: self.dal_write("DELETE", "firewall_acl", r["index"], {})
+                    except Exception: pass
+
+    def block(self, mac):
+        self.set_block(mac, True)
+
+    def unblock(self, mac, index=None):
+        self._delete_block_rules(mac, index)
+        # host toggle off too (device may be offline: then rules only)
+        try: self.set_block(mac, False)
+        except Exception:
+            if index is None: raise
 
     # QoS discovery-driven, same as Android v4
     def _probe_qos(self):
@@ -938,6 +1002,9 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
 .qgrid .donutWrap{flex-direction:row;gap:16px}
 .qin{display:flex;gap:8px;align-items:center;margin-top:10px}.qin input{padding:9px;font-size:14px}
 .qin span{color:var(--muted);font-size:13px;white-space:nowrap}
+.wnet{padding:4px 0 8px}.wmore{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.wmore summary{color:var(--muted);font-weight:700;cursor:pointer;padding:6px 0}
+.wmore .wnet{border-top:1px solid #1c1c1c;margin-top:10px;padding-top:10px}
 </style></head><body><div class="wrap">
 <section id="splash"><h1>Router</h1><div class="sub">جارٍ الدخول…</div></section>
 <section id="login" class="hide"><h1>Router</h1><div class="sub">تسجيل الدخول إلى الراوتر</div>
@@ -1017,7 +1084,6 @@ function renderDevices(){const on=DEV.filter(d=>d.active).length;
  <div class="meta">${esc(d.ip)} · ${esc(d.mac)}</div></div>
  <div style="display:flex;flex-direction:column;gap:8px"><button class="small ${d.blocked?'ghost':'danger'}" title="حظر إنترنت IPv4" onclick="block(${i})">${d.blocked?'فك الحظر':'حظر'}</button>
  <button class="small ghost" onclick="renameDev(${i})">تسمية</button></div></div>
- <div class="gb">اليوم <b>${gb(d.usage.today)}</b> · الشهر <b>${gb(d.usage.month)}</b> · الإجمالي <b>${gb(d.usage.all)}</b></div>
  <div class="gb">الحد الحالي: تنزيل <b>${limLabel(s.ad)}</b> · رفع <b>${limLabel(s.au)}</b></div>
  <div class="row"><span>تنزيل <b id="dv${i}">${limLabel(s.down)}</b></span><input type="range" min="0" max="30" value="${s.down}" id="down${i}" oninput="slide(${i},'down',this.value)"></div>
  <div class="row"><span>رفع <b id="uv${i}">${limLabel(s.up)}</b></span><input type="range" min="0" max="30" value="${s.up}" id="up${i}" oninput="slide(${i},'up',this.value)"></div>
@@ -1159,14 +1225,19 @@ async function savePppoe(){if(!confirm('سيتم تغيير إعدادات ال�
  $('ppMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>'}
  catch(e){$('ppMsg').textContent=e.message}}
 let WIFI=[];
+function wifiCard(w,i){return `<div class="wnet"><label>اسم الشبكة${w.band?' ('+esc(w.band)+')':''}</label>
+   <input id="wfSsid${i}" value="${esc(w.ssid)}">
+   <label>كلمة المرور (اتركها فارغة للإبقاء على الحالية)</label>
+   <input id="wfPass${i}" type="password" ${w.hasPass?'':'disabled placeholder="غير معروفة في هذا الراوتر"'}>
+   <button class="ghost" onclick="saveWifi(${i})">حفظ الشبكة دي</button></div>`}
 async function loadWifi(){const el=$('wifiBox');if(!el)return;
  try{const j=await api('/api/wifi');WIFI=j.networks;if(j.diag)DIAG=j.diag;
   if(!WIFI.length){el.innerHTML='<div class="sub">لم يتم التعرف على إعدادات الواي فاي في هذا الراوتر لسه. انسخ التشخيص من تحت وابعهته عشان نربط حقول راوترك الحقيقية.</div>';return}
-  el.innerHTML=WIFI.map((w,i)=>`<label>اسم الشبكة${w.band?' ('+esc(w.band)+')':''}</label>
-   <input id="wfSsid${i}" value="${esc(w.ssid)}">
-   <label>كلمة المرور (اتركها فارغة للإبقاء على الحالية)</label>
-   <input id="wfPass${i}" type="password" ${w.hasPass?'':'disabled placeholder="حقل كلمة المرور غير معروف في هذا الراوتر"'}>
-   <button onclick="saveWifi(${i})">حفظ الواي فاي</button>`).join('')}
+  let main=WIFI.findIndex(w=>!/guest/i.test(w.ssid));if(main<0)main=0;
+  const others=WIFI.map((w,i)=>[w,i]).filter(([,i])=>i!==main);
+  el.innerHTML='<div class="sub">الشبكة الأساسية</div>'+wifiCard(WIFI[main],main)+
+   (others.length?`<details class="wmore"><summary>شبكات تانية (${others.length})</summary>`+
+    others.map(([w,i])=>wifiCard(w,i)).join('')+'</details>':'')}
  catch(e){el.innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
 async function saveWifi(i){if(!confirm('تغيير الواي فاي هيفصل كل الأجهزة وهتحتاج توصل بالاسم/كلمة المرور الجديدة. متابعة؟'))return;
  $('wifiMsg').textContent='جارٍ الحفظ والتحقق…';
@@ -1268,7 +1339,7 @@ class Handler(BaseHTTPRequestHandler):
                     rules = [r for r in c.block_rules() if r["enabled"] and r["mac"] and
                              (r["name"].startswith(("RouterBlock-","AbdoBlock-"))
                               or r["target"].lower() == "drop")]
-                    blocked = {r["mac"] for r in rules}
+                    blocked = {r["mac"] for r in rules} | {d["mac"] for d in devices if d.get("net_blocked")}
                     names = {d["mac"]: d["name"] for d in devices}
                     seen, blocked_list = set(), []
                     for r in rules:
@@ -1277,6 +1348,11 @@ class Handler(BaseHTTPRequestHandler):
                         blocked_list.append({"mac": r["mac"], "index": r["index"],
                             "name": names.get(r["mac"], r["name"] or r["mac"]),
                             "online": r["mac"] in names})
+                    for d in devices:
+                        if d.get("net_blocked") and d["mac"] not in seen:
+                            seen.add(d["mac"])
+                            blocked_list.append({"mac": d["mac"], "index": None,
+                                "name": d["name"], "online": True})
                     for d in devices:
                         d["blocked"] = d["mac"] in blocked
                         d["usage"] = APP.ledger.totals(d["mac"])

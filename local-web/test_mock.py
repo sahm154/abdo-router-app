@@ -22,7 +22,7 @@ PUB_PEM = open(tmp+"/p.pem").read()
 STATE = {"aes": None, "counters": 1000, "blocked": [], "queues": [], "classes": [],
          "wifi": {"Index":1,"SSID":"HomeWiFi","OperatingFrequencyBand":"2.4GHz",
                    "Security":{"KeyPassphrase":"****","ModeEnabled":"WPA2-Personal"}},
-         "reboots": 0,
+         "reboots": 0, "host_blocked": False,
          "pppoe": {"Index":0,"Name":"Internet","PPPUsername":"old@isp","PPPPassword":"x",
                    "Encapsulation":"PPPoE","VLANID":10,"MTU":1492}}
 def enc(obj):
@@ -48,7 +48,7 @@ class Mock(BaseHTTPRequestHandler):
         c = STATE["counters"]; STATE["counters"] += 500_000_000  # +0.5GB per read
         data = {
           "lanhosts":{"result":"ZCFG_SUCCESS","Object":[{"IPAddress":"192.168.1.5",
-            "HostName":"iPhone","PhysAddress":"11:22:33:44:55:66","Active":True,
+            "HostName":"iPhone","PhysAddress":"11:22:33:44:55:66","Active":True,"Internet_Blocking_Enable":STATE["host_blocked"],
             "BytesSent":c//2,"BytesReceived":c}]},
           "InterfaceStats":{"result":"ZCFG_SUCCESS","Object":[{"Name":"br_wan",
             "BytesSent":c,"BytesReceived":c*2}]},
@@ -83,8 +83,11 @@ class Mock(BaseHTTPRequestHandler):
         oid = self.path.split("oid=")[1].split("&")[0]
         data = dec(body) if body else {}
         idx = int(self.path.split("Index=")[1]) if "Index=" in self.path else None
+        if oid == "lanhosts" and self.command == "PUT":
+            assert "Internet_Blocking_Enable" in data, data
+            STATE["host_blocked"] = bool(data["Internet_Blocking_Enable"])
         if oid == "firewall_acl" and self.command == "POST":
-            data["Index"] = len(STATE["blocked"]); STATE["blocked"].append(data)
+            return self.reply(enc({"result":"ZCFG_INVALID_PARAM_VALUE","sessionkey":"sk1"}))  # real VMG3625
         if oid == "firewall_acl" and self.command == "DELETE":
             STATE["blocked"] = [r for r in STATE["blocked"] if r["Index"] != idx]
         if oid == "qos_queue" and self.command == "POST":
@@ -182,8 +185,8 @@ c5.dal_get = lambda oid, **k: {"result":"ZCFG_SUCCESS","Object":[
     {"Name":"RouterBlock-Y","MACAddress":"AA:BB:CC:DD:EE:00","Index":1,"Enable":"true","Order":2}]}
 rules = c5.block_rules(); assert rules[0]["enabled"] is False and rules[1]["enabled"] is True, rules
 assert "حظر إنترنت IPv4" in open(S.__file__,encoding="utf-8").read()
-# 4: login retries once only for busy session, never for unknown refusal
-for kind, want in (("busy",2),("unknown",1)):
+# 4: login retries 3x only for busy session, never for unknown refusal
+for kind, want in (("busy",3),("unknown",1)):
     c4 = S.ZyxelClient("192.168.1.1"); calls = [0]
     def fake_once(u,p,kind=kind,calls=calls):
         calls[0] += 1; e = S.RouterError(kind)
@@ -282,7 +285,7 @@ info["index"]=1; info["raw"]={"Index":1,"SSID":"Old","Extra":"x"}
 c.update_wifi(info,"New","")
 assert sent["data"]=={"Index":1,"SSID":"New"}, sent
 # 401 stale session: clear + retry once; second 401 stops with friendly Arabic
-for fails, want_calls in ((1,2),(2,2)):
+for fails, want_calls in ((1,2),(3,3)):
     c8=S.ZyxelClient("192.168.1.1"); calls=[0]; forced=[0]
     def once401(u,p,fails=fails,calls=calls):
         calls[0]+=1
@@ -296,5 +299,16 @@ for fails, want_calls in ((1,2),(2,2)):
         try: c8.login("admin","x"); assert False
         except S.RouterError as e:
             assert "اقفل أي صفحة راوتر" in str(e) and "401" not in str(e), e
-        assert calls[0]==2 and forced[0]==1,(calls,forced)  # stops, no loop
+        assert calls[0]==3 and forced[0]==2,(calls,forced)  # 3 tries then stops
 print("PONYTAIL 1-5 TESTS PASSED")
+
+# login cooldown: auto-login blocked after 401 lock, no hammering
+import time as _t
+S._LOGIN_COOLDOWN["until"] = _t.time() + 300
+_c = S.ZyxelClient("192.168.1.1")
+try:
+    _c.login("admin", "x", auto=True); assert False
+except S.RouterError as e:
+    assert "استنى" in str(e), e
+S._LOGIN_COOLDOWN["until"] = 0.0
+print("cooldown ok")
