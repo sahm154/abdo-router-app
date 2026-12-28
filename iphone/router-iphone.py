@@ -814,6 +814,14 @@ input[type=range]{flex:1;accent-color:#2fbf9b;padding:0}
 nav{position:fixed;bottom:0;left:0;right:0;background:#0a0a0a;border-top:1px solid #222;display:flex}
 nav button{flex:1;background:none;color:#a8a8a8;border-radius:0;margin:0;padding:14px 4px calc(14px + env(safe-area-inset-bottom));font-size:14px}
 nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#a8a8a8;font-size:12px;direction:ltr;text-align:left}
+
+.donutWrap{display:flex;align-items:center;gap:16px}.donut{position:relative;flex:none}
+.donut .ctr{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.donut .ctr b{font-size:20px}.donut .ctr span{color:var(--muted);font-size:11px}
+.qgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.qgrid .card{margin:0;text-align:center}
+.qgrid .donutWrap{flex-direction:column;gap:8px}
+.qin{display:flex;gap:8px;align-items:center;margin-top:10px}.qin input{padding:9px;font-size:14px}
+.qin span{color:var(--muted);font-size:13px;white-space:nowrap}
 </style></head><body><div class="wrap">
 <section id="splash"><h1>Router</h1><div class="sub">جارٍ الدخول…</div></section>
 <section id="login" class="hide"><h1>Router</h1><div class="sub">تسجيل الدخول إلى الراوتر</div>
@@ -829,6 +837,11 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
 <div id="tab-usage" class="hide"></div>
 <div id="tab-pppoe" class="hide"></div>
 <div id="tab-settings" class="hide">
+  <div class="card"><div class="name">تقسيم الجيجات</div>
+ <label>إجمالي الباقة (GB)</label><input id="qTotal" type="number" min="0" step="any" inputmode="decimal">
+ <label>المستخدم يدويًا (GB) — لو عدّادات الراوتر مش متاحة</label><input id="qUsed" type="number" min="0" step="any" inputmode="decimal">
+ <button onclick="saveQuota()">حفظ تقسيم الجيجات</button>
+ <div class="sub" id="qMsg">المتبقي بيتقسم بالتساوي على المتصلين، وتقدر تخصص لكل جهاز من تبويب الاستهلاك.</div></div>
  <div class="card"><div class="name">الإعدادات</div>
  <button class="ghost" onclick="copyDiag()">نسخ تشخيص الاستهلاك</button>
  <button class="ghost" onclick="resetLedger()">تصفير دفتر الاستهلاك</button>
@@ -862,7 +875,7 @@ async function login(){$('loginErr').textContent='جارٍ الدخول…';
  $('nav').classList.remove('hide');$('title').textContent=j.model||'Router';refresh()}
  catch(e){$('loginErr').textContent=e.message}}
 async function refresh(){try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
- $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';BLOCKED=j.blocked||[];LINE=j.line||{};renderDevices();renderBlocked();renderUsage(j.wan);
+ $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';BLOCKED=j.blocked||[];LINE=j.line||{};renderDevices();renderBlocked();renderUsage(j.wan);fillQuotaInputs();
  try{localStorage.setItem('router-known',JSON.stringify(DEV.map(d=>d.mac)));if(!KNOWN)KNOWN=new Set(DEV.map(d=>d.mac))}catch(e){}}
  catch(e){$('status').textContent=e.message}}
 let LIM={},ST={};try{LIM=JSON.parse(localStorage.getItem('router-limits')||'{}')}catch(e){}
@@ -901,9 +914,59 @@ async function applyLimit(i,down,up){const d=DEV[i],s=limState(d),btn=$('apply'+
   btn.textContent='فشل — حاول تاني';$('limMsg'+i).textContent=s.msg}}
 async function limit(i){const s=limState(DEV[i]);applyLimit(i,s.down,s.up)}
 async function resetLimit(i){const s=limState(DEV[i]);s.down=0;s.up=0;applyLimit(i,0,0)}
+
+let QUOTA={total:0,manualUsed:0,custom:{},manualDev:{}};
+try{Object.assign(QUOTA,JSON.parse(localStorage.getItem('router-quota')||'{}'))}catch(e){}
+function saveQuotaLS(){try{localStorage.setItem('router-quota',JSON.stringify(QUOTA))}catch(e){}}
+function fillQuotaInputs(){const t=$('qTotal'),u=$('qUsed');if(t)t.value=QUOTA.total||'';if(u)u.value=QUOTA.manualUsed||''}
+function saveQuota(){QUOTA.total=Math.max(0,+$('qTotal').value||0);
+ QUOTA.manualUsed=Math.max(0,+$('qUsed').value||0);saveQuotaLS();
+ $('qMsg').textContent='اتحفظ. شوف التقسيم والدوائر في تبويب الاستهلاك.';refresh()}
+const QCOLORS=['#2fbf9b','#7ee2c4','#1d8f71','#a7f3d0','#34d399','#0f766e','#6ee7b7','#14b8a6'];
+function donut(pct,color,size,center,sub){const r=42,c=2*Math.PI*r,p=Math.max(0,Math.min(100,pct));
+ return `<div class="donut" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}" viewBox="0 0 100 100">
+ <circle cx="50" cy="50" r="${r}" fill="none" stroke="#262626" stroke-width="11"/>
+ <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="11" stroke-linecap="round"
+ stroke-dasharray="${(c*p/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 50 50)"/></svg>
+ <div class="ctr"><b>${center}</b><span>${sub}</span></div></div>`}
+function fmtGB(v){return (+v).toFixed(v>=100?0:1)+' GB'}
+function setCustom(i,v){const d=DEV[i];if(v==='')delete QUOTA.custom[d.mac];
+ else QUOTA.custom[d.mac]=Math.max(0,+v||0);saveQuotaLS();refresh()}
+function setManualDev(i,v){const d=DEV[i];if(v==='')delete QUOTA.manualDev[d.mac];
+ else QUOTA.manualDev[d.mac]=Math.max(0,+v||0);saveQuotaLS();refresh()}
+function quotaHTML(wan){if(!QUOTA.total)return '<div class="card"><div class="name">تقسيم الجيجات</div><div class="sub">حط إجمالي الباقة من الإعدادات، والمتبقي هيتقسم على المتصلين وكل واحد له دايرة.</div></div>';
+ const wanGB=wan.month>=0?wan.month/1073741824:-1;
+ const used=wanGB>=0?wanGB:QUOTA.manualUsed, manual=wanGB<0;
+ const remaining=Math.max(0,QUOTA.total-used);
+ const on=DEV.filter(d=>d.active), n=Math.max(1,on.length);
+ const customSum=on.reduce((s,d)=>s+(QUOTA.custom[d.mac]||0),0);
+ const equal=Math.max(0,(remaining-customSum)/Math.max(1,on.filter(d=>!(d.mac in QUOTA.custom)).length));
+ const totalPct=QUOTA.total?used/QUOTA.total*100:0;
+ let h=`<div class="card"><div class="name">النت الكلي</div><div class="donutWrap">
+ ${donut(totalPct,'#2fbf9b',150,fmtGB(remaining),'متبقي')}
+ <div><div class="gb">الباقة <b>${fmtGB(QUOTA.total)}</b></div>
+ <div class="gb">المستخدم <b>${fmtGB(used)}</b> (${totalPct.toFixed(0)}%)${manual?' <span class="badge">يدوي</span>':''}</div>
+ <div class="gb">المتبقي <b>${fmtGB(remaining)}</b> على <b>${on.length}</b> متصل</div>
+ ${manual?'<div class="sub">عدّادات الراوتر مش متاحة، فالمستخدم من إدخالك اليدوي في الإعدادات، مش رقم مخترع.</div>':''}
+ </div></div></div>`;
+ h+='<div class="qgrid">'+on.map(d=>{const i=DEV.indexOf(d);
+  const alloc=d.mac in QUOTA.custom?QUOTA.custom[d.mac]:equal;
+  const devGB=d.usage.month>=0?d.usage.month/1073741824:-1;
+  const dUsed=devGB>=0?devGB:(QUOTA.manualDev[d.mac]||0), dManual=devGB<0;
+  const pct=alloc>0?dUsed/alloc*100:0, left=Math.max(0,alloc-dUsed);
+  return `<div class="card"><div class="donutWrap">
+  ${donut(pct,QCOLORS[i%QCOLORS.length],118,fmtGB(left),'متبقي له')}
+  <div><div class="name">${esc(NAMES[d.mac]||d.name)}</div>
+  <div class="gb">نصيبه <b>${fmtGB(alloc)}</b></div>
+  <div class="gb">استهلك <b>${fmtGB(dUsed)}</b> (${pct.toFixed(0)}%)${dManual?' <span class="badge">يدوي</span>':''}</div>
+  <div class="qin"><span>تخصيص GB</span><input type="number" min="0" step="any" inputmode="decimal" placeholder="${equal.toFixed(1)}" value="${d.mac in QUOTA.custom?QUOTA.custom[d.mac]:''}" onchange="setCustom(${i},this.value)"></div>
+  ${dManual?`<div class="qin"><span>استهلك يدوي GB</span><input type="number" min="0" step="any" inputmode="decimal" value="${QUOTA.manualDev[d.mac]||''}" onchange="setManualDev(${i},this.value)"></div>`:''}
+  </div></div></div>`}).join('')+'</div>';
+ return h}
+
 function renderUsage(wan){const perDev=DEV.some(d=>d.usage.all>=0);
  const note=wan.all<0&&!perDev?'<div class="card">الراوتر لا يرسل عدّادات استهلاك في هذا الفيرموير، فلا توجد أرقام حقيقية لعرضها. انسخ التشخيص من الإعدادات وابعهته للمطور.</div>':(perDev?'':'<div class="card">إجمالي الشبكة فقط: استهلاك كل جهاز لوحده غير متاح في فيرموير هذا الراوتر.</div>');
- $('tab-usage').innerHTML=note+`<div class="card"><div class="name">إجمالي الشبكة</div>
+ $('tab-usage').innerHTML=quotaHTML(wan)+note+`<div class="card"><div class="name">إجمالي الشبكة</div>
  <div class="gb">اليوم <b>${gb(wan.today)}</b> · الشهر <b>${gb(wan.month)}</b> · الإجمالي <b>${gb(wan.all)}</b></div></div>`+
  DEV.map(d=>`<div class="card"><div class="name">${esc(d.name)}</div>
  <div class="gb">اليوم <b>${gb(d.usage.today)}</b> · الشهر <b>${gb(d.usage.month)}</b> · الإجمالي <b>${gb(d.usage.all)}</b></div></div>`).join('')}
