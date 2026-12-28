@@ -711,6 +711,10 @@ async function logout(){await api('/api/logout',{});location.reload()}
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a): pass  # never log (paths could carry sessionkeys)
+    def handle(self):
+        try: super().handle()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            pass  # client (Safari/WKWebView) went away mid-request; keep serving
     def _json(self, code, obj, cookie=None):
         body = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
