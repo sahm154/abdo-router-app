@@ -846,15 +846,36 @@ async function login(){$('loginErr').textContent='جارٍ الدخول…';
 async function refresh(){try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
  $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';renderDevices();renderUsage(j.wan)}
  catch(e){$('status').textContent=e.message}}
-function renderDevices(){$('tab-devices').innerHTML=DEV.map((d,i)=>`<div class="card">
+let LIM={},ST={};try{LIM=JSON.parse(localStorage.getItem('router-limits')||'{}')}catch(e){}
+function saveLim(){try{localStorage.setItem('router-limits',JSON.stringify(LIM))}catch(e){}}
+function limState(d){if(!ST[d.mac]){const a=LIM[d.mac]||{down:0,up:0};
+ ST[d.mac]={down:a.down,up:a.up,ad:a.down,au:a.up,dirty:false,msg:''}}return ST[d.mac]}
+function limLabel(v){return v>0?v+' Mbps':'بدون حد'}
+function renderDevices(){$('tab-devices').innerHTML=DEV.map((d,i)=>{const s=limState(d);
+ return `<div class="card">
  <div class="dev"><div><div class="name"><span class="dot ${d.active?'on':''}"></span>${esc(d.name)}</div>
- <div class="meta">${d.ip} · ${d.mac}</div></div>
+ <div class="meta">${esc(d.ip)} · ${esc(d.mac)}</div></div>
  <button class="small ${d.blocked?'ghost':'danger'}" onclick="block(${i})">${d.blocked?'فك حظر IPv4':'حظر إنترنت IPv4'}</button></div>
  <div class="gb">اليوم <b>${gb(d.usage.today)}</b> · الشهر <b>${gb(d.usage.month)}</b> · الإجمالي <b>${gb(d.usage.all)}</b></div>
- <div class="row"><span>تنزيل <b id="dv${i}">0</b></span><input type="range" min="0" max="30" value="0" id="down${i}" oninput="$('dv${i}').textContent=this.value"></div>
- <div class="row"><span>رفع <b id="uv${i}">0</b></span><input type="range" min="0" max="30" value="0" id="up${i}" oninput="$('uv${i}').textContent=this.value"></div>
- <button class="ghost" onclick="limit(${i})">تطبيق حد السرعة (0 = بدون حد)</button></div>`).join('')
+ <div class="gb">الحد الحالي: تنزيل <b>${limLabel(s.ad)}</b> · رفع <b>${limLabel(s.au)}</b></div>
+ <div class="row"><span>تنزيل <b id="dv${i}">${limLabel(s.down)}</b></span><input type="range" min="0" max="30" value="${s.down}" id="down${i}" oninput="slide(${i},'down',this.value)"></div>
+ <div class="row"><span>رفع <b id="uv${i}">${limLabel(s.up)}</b></span><input type="range" min="0" max="30" value="${s.up}" id="up${i}" oninput="slide(${i},'up',this.value)"></div>
+ <button class="ghost" id="apply${i}" onclick="limit(${i})">${s.dirty?`تطبيق: تنزيل ${limLabel(s.down)} / رفع ${limLabel(s.up)}`:'تطبيق حد السرعة'}</button>
+ <button class="ghost" id="reset${i}" onclick="resetLimit(${i})">إرجاع بدون حد</button>
+ <div class="sub" id="limMsg${i}">${esc(s.msg)}</div></div>`}).join('')
  ||'<div class="card">لا توجد أجهزة</div>'}
+function slide(i,k,v){const s=limState(DEV[i]);s[k]=+v;s.dirty=true;
+ if(k==='down')$('dv'+i).textContent=limLabel(+v);else $('uv'+i).textContent=limLabel(+v);
+ $('apply'+i).textContent=`تطبيق: تنزيل ${limLabel(s.down)} / رفع ${limLabel(s.up)}`}
+async function applyLimit(i,down,up){const d=DEV[i],s=limState(d),btn=$('apply'+i),rst=$('reset'+i);
+ btn.disabled=true;rst.disabled=true;btn.textContent='جارٍ التطبيق…';$('limMsg'+i).textContent='';
+ try{await api('/api/limit',{mac:d.mac,ip:d.ip,down,up});
+  s.down=s.ad=down;s.up=s.au=up;s.dirty=false;s.msg='تم التطبيق ✓';
+  LIM[d.mac]={down,up};saveLim();renderDevices()}
+ catch(e){s.msg='فشل: '+e.message;btn.disabled=false;rst.disabled=false;
+  btn.textContent='فشل — حاول تاني';$('limMsg'+i).textContent=s.msg}}
+async function limit(i){const s=limState(DEV[i]);applyLimit(i,s.down,s.up)}
+async function resetLimit(i){const s=limState(DEV[i]);s.down=0;s.up=0;applyLimit(i,0,0)}
 function renderUsage(wan){const perDev=DEV.some(d=>d.usage.all>=0);
  const note=wan.all<0&&!perDev?'<div class="card">الراوتر لا يرسل عدّادات استهلاك في هذا الفيرموير، فلا توجد أرقام حقيقية لعرضها. انسخ التشخيص من الإعدادات وابعهته للمطور.</div>':(perDev?'':'<div class="card">إجمالي الشبكة فقط: استهلاك كل جهاز لوحده غير متاح في فيرموير هذا الراوتر.</div>');
  $('tab-usage').innerHTML=note+`<div class="card"><div class="name">إجمالي الشبكة</div>
@@ -864,8 +885,6 @@ function renderUsage(wan){const perDev=DEV.some(d=>d.usage.all>=0);
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function block(i){const d=DEV[i];try{await api('/api/block',{mac:d.mac,blocked:!d.blocked});refresh()}
  catch(e){alert(e.message)}}
-async function limit(i){try{await api('/api/limit',{mac:DEV[i].mac,ip:DEV[i].ip,
- down:+$('down'+i).value,up:+$('up'+i).value});alert('تم تطبيق حد السرعة')}catch(e){alert(e.message)}}
 async function loadPppoe(){const el=$('tab-pppoe');el.innerHTML='<div class="card">جارٍ القراءة…</div>';
  try{PP=await api('/api/pppoe');if(PP.diag)DIAG=PP.diag;if(!PP.interfaces.length){el.innerHTML='<div class="card">لم يتم التعرف على إعدادات PPPoE في هذا الراوتر.</div>';return}
  const p=PP.interfaces[0];el.innerHTML=`<div class="card"><div class="name">إعدادات PPPoE</div>
