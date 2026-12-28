@@ -1023,6 +1023,7 @@ button.small{width:auto;padding:9px 18px;font-size:14px;margin:0;min-height:44px
 .dev{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
 .name{font-weight:800;font-size:17px;line-height:1.45;color:var(--navy)}
 .meta{color:var(--faint);font-size:13px;direction:ltr;text-align:right;font-variant-numeric:tabular-nums;margin-top:2px}
+.devcard{text-align:left}.devcard .dev{direction:ltr}.devcard .meta{text-align:left}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3a3a3a;margin-left:7px;vertical-align:2px}
 .dot.on{background:var(--gold);box-shadow:0 0 0 4px rgba(47,191,155,.16)}
 .gb{font-size:15px;margin-top:8px;font-variant-numeric:tabular-nums}.gb b{color:#2fbf9b}
@@ -1074,14 +1075,13 @@ nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentCol
 <div id="tab-devices"></div>
 <div id="tab-blocked" class="hide"></div>
 <div id="tab-usage" class="hide"></div>
-<div id="tab-pppoe" class="hide"></div>
 <div id="tab-settings" class="hide">
-  <div class="card"><div class="name">تقسيم الجيجات</div>
+  <div class="card"><div class="name">تقسيم الجيجات — المتبقي من WE</div><div class="sub">المتبقي الرسمي بييجي من حسابك في WE، والراوتر مش بيعدّ كل جهاز. افتح حسابك، شوف المتبقي، واكتبه هنا زي ما هو.</div>
  <label>إجمالي الباقة (GB)</label><input id="qTotal" type="number" min="0" step="any" inputmode="decimal">
- <label>المستخدم يدويًا (GB) — لو عدّادات الراوتر مش متاحة</label><input id="qUsed" type="number" min="0" step="any" inputmode="decimal">
+ <label>المتبقي الرسمي من WE (GB)</label><input id="qUsed" type="number" min="0" step="any" inputmode="decimal">
  <label>يوم التجديد الشهري (1-28، صفر = بدون تصفير تلقائي)</label><input id="qRenew" type="number" min="0" max="28" step="1" inputmode="numeric">
- <label style="display:flex;gap:8px;align-items:center"><input id="qAutoCut" type="checkbox" style="width:auto"> قطع تلقائي: حظر الجهاز أول ما حصته تخلص</label>
- <button onclick="saveQuota()">حفظ تقسيم الجيجات</button>
+ <label style="display:flex;gap:8px;align-items:center"><input id="qAutoCut" type="checkbox" style="width:auto"> قطع عند إدخال استهلاك يخلّص الحصة (مش عدّ تلقائي)</label>
+ <button class="ghost" onclick="window.open('https://my.te.eg','_blank')">افتح حسابي في WE لمعرفة المتبقي</button><button class="ghost" onclick="window.open('https://my.te.eg','_blank')">تجديد الباقة أو شحن سعة إضافية من WE</button><div class="sub">التجديد والدفع بيتموا في موقع WE الرسمي بس، التطبيق مش بيدفع ولا بيخزن كلمة مرور WE.</div><button onclick="saveQuota()">حفظ تقسيم الجيجات</button>
  <div class="sub" id="qMsg">المتبقي بيتقسم بالتساوي على المتصلين، وتقدر تخصص لكل جهاز من تبويب الاستهلاك.</div></div>
  <div class="card"><div class="name">الواي فاي والراوتر</div>
  <div id="wifiBox"><div class="sub">جارٍ قراءة شبكات الواي فاي…</div></div>
@@ -1092,13 +1092,13 @@ nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentCol
  <button class="ghost" onclick="copyDiag()">نسخ تشخيص الاستهلاك</button>
  <button class="ghost" onclick="resetLedger()">تصفير دفتر الاستهلاك</button>
  <button class="danger" onclick="logout()">تسجيل الخروج</button>
- <div class="err" id="setMsg"></div></div></div>
+ <div class="err" id="setMsg"></div></div>
+ <div class="card"><details class="wmore" style="margin:0;border:0;padding:0" ontoggle="if(this.open)loadPppoe()"><summary>تغيير اسم مستخدم وكلمة مرور PPPoE</summary><div id="tab-pppoe"></div></details></div></div>
 </section></div>
 <nav id="nav" class="hide" aria-label="أقسام التطبيق"><span class="ind" id="navInd" aria-hidden="true"></span>
 <button data-t="devices" class="act" onclick="tab('devices')"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>الأجهزة</button>
 <button data-t="blocked" onclick="tab('blocked')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.5 5.5l13 13"/></svg>المحظورين</button>
 <button data-t="usage" onclick="tab('usage')"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>الاستهلاك</button>
-<button data-t="pppoe" onclick="tab('pppoe')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg>PPPoE</button>
 <button data-t="settings" onclick="tab('settings')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2"/></svg>الإعدادات</button></nav>
 <script>
 let DEV=[],BLOCKED=[],LINE={},DIAG='',PP=null;
@@ -1142,12 +1142,12 @@ function rate(v){const n=+v;if(!isFinite(n)||n<=0)return'';return '<bdi dir="ltr
 function renderDevices(){const on=DEV.filter(d=>d.active).length;
  const lineBits=[LINE.ssid?'شبكة '+esc(LINE.ssid):'',rate(LINE.down)?'تنزيل الخط '+rate(LINE.down):'',rate(LINE.up)?'رفع الخط '+rate(LINE.up):''].filter(Boolean).join(' · ');
  const hero=`<div class="card hero"><div class="num">${on}</div><div><div class="lbl">جهاز متصل الآن</div>
- <div class="meta2">${BLOCKED.length} محظور${lineBits?' · '+lineBits:''}</div></div><svg class="rviz" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg></div>`;
+ <div class="meta2">${BLOCKED.length} محظور${lineBits?' · '+lineBits:''}</div>${QUOTA.total?`<div class="gb" style="font-size:20px">لسه <b>${fmtGB(Math.max(0,QUOTA.total-QUOTA.manualUsed))}</b> من ${fmtGB(QUOTA.total)} <span class="badge">من WE</span></div>`:''}</div><svg class="rviz" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg></div>`;
  $('tab-devices').innerHTML=hero+DEV.map((d,i)=>{const s=limState(d);
- return `<div class="card">
+ return `<div class="card devcard">
  <div class="dev"><div><div class="name"><span class="dot ${d.active?'on':''}"></span>${esc(NAMES[d.mac]||d.name)}${KNOWN&&!KNOWN.has(d.mac)?'<span class="badge">جديد</span>':''}</div>
  <div class="meta">${esc(d.ip)} · ${esc(d.mac)}${sigText(d)}</div></div>
- <div style="display:flex;flex-direction:column;gap:8px"><button class="small ${d.blocked?'ghost':'danger'}" title="حظر إنترنت IPv4" onclick="block(${i})">${d.blocked?'فك الحظر':'حظر'}</button>
+ <div style="display:flex;flex-direction:row;gap:8px"><button class="small ${d.blocked?'ghost':'danger'}" title="حظر إنترنت IPv4" onclick="block(${i})">${d.blocked?'فك الحظر':'حظر'}</button>
  <button class="small ghost" onclick="renameDev(${i})">تسمية</button></div></div>
  <div class="gb">الحد الحالي: تنزيل <b>${limLabel(s.ad)}</b> · رفع <b>${limLabel(s.au)}</b></div>
  <div class="row"><span>تنزيل <b id="dv${i}">${limLabel(s.down)}</b></span><input type="range" min="0" max="30" value="${s.down}" id="down${i}" oninput="slide(${i},'down',this.value)"></div>
@@ -1172,13 +1172,13 @@ async function resetLimit(i){const s=limState(DEV[i]);s.down=0;s.up=0;applyLimit
 let QUOTA={total:0,manualUsed:0,custom:{},manualDev:{},renewDay:0,autoCut:false,exempt:{},period:'',cutBlocked:{},pendingUnblock:[]};
 try{Object.assign(QUOTA,JSON.parse(localStorage.getItem('router-quota')||'{}'))}catch(e){}
 function saveQuotaLS(){try{localStorage.setItem('router-quota',JSON.stringify(QUOTA))}catch(e){}}
-function fillQuotaInputs(){const t=$('qTotal'),u=$('qUsed');if(t)t.value=QUOTA.total||'';if(u)u.value=QUOTA.manualUsed||'';
+function fillQuotaInputs(){const t=$('qTotal'),u=$('qUsed');if(t)t.value=QUOTA.total||'';if(u)u.value=QUOTA.total?Math.max(0,QUOTA.total-QUOTA.manualUsed):'';
  const r=$('qRenew'),a=$('qAutoCut');if(r)r.value=QUOTA.renewDay||'';if(a)a.checked=!!QUOTA.autoCut}
 function saveQuota(){QUOTA.total=Math.max(0,+$('qTotal').value||0);
- QUOTA.manualUsed=Math.max(0,+$('qUsed').value||0);
+ QUOTA.manualUsed=Math.max(0,QUOTA.total-Math.min(QUOTA.total,Math.max(0,+$('qUsed').value||0)));
  QUOTA.renewDay=Math.min(28,Math.max(0,+$('qRenew').value||0));
  const wantCut=$('qAutoCut').checked;
- if(wantCut&&!QUOTA.autoCut&&!confirm('تشغيل القطع التلقائي؟ اللي يخلص حصته هيتحظر من الراوتر. جهازك الحالي (iPhone) مستثنى تلقائيًا.')){$('qAutoCut').checked=false;return}
+ if(wantCut&&!QUOTA.autoCut&&!confirm('تشغيل القطع؟ أول ما تدخل استهلاك يخلّص حصة جهاز هيتحظر من الراوتر. الراوتر مش بيعدّ لوحده. جهازك الحالي (iPhone) مستثنى تلقائيًا.')){$('qAutoCut').checked=false;return}
  QUOTA.autoCut=wantCut;saveQuotaLS();
  $('qMsg').textContent='اتحفظ. شوف التقسيم والدوائر في تبويب الاستهلاك.';refresh()}
 const QCOLORS=['#2fbf9b','#b07d10','#38618c','#7c5cbf','#d64541','#2fbf9b','#b07d10','#38618c'];
@@ -1221,7 +1221,7 @@ async function checkAutoCut(wan){
   const dUsed=devGB>=0?devGB:(QUOTA.manualDev[d.mac]||0);
   if(alloc>0&&dUsed>=alloc){CUTDONE.add(d.mac);
    try{await api('/api/block',{mac:d.mac,blocked:true});QUOTA.cutBlocked[d.mac]=1;saveQuotaLS();refresh()}catch(e){CUTDONE.delete(d.mac)}}}}
-function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="card"><div class="name">تقسيم الجيجات</div><div class="sub">حط إجمالي الباقة من الإعدادات، والباقة هتتقسم على المتصلين وكل واحد له دايرة.</div></div>';
+function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="card"><div class="name">تقسيم الجيجات</div><div class="sub">حط إجمالي الباقة والمتبقي الرسمي من حسابك في WE من الإعدادات. الراوتر مش بيعدّ كل جهاز.</div></div>';
  const wanGB=wan.month>=0?wan.month/1073741824:-1;
  const used=wanGB>=0?wanGB:QUOTA.manualUsed, manual=wanGB<0;
  const remaining=Math.max(0,QUOTA.total-used);
@@ -1233,8 +1233,8 @@ function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="ca
  ${donut(totalPct,'#2fbf9b',150,fmtGB(remaining),'متبقي')}
  <div><div class="gb">الباقة <b>${fmtGB(QUOTA.total)}</b></div>
  <div class="gb">المستخدم <b>${fmtGB(used)}</b> (${totalPct.toFixed(0)}%)${manual?' <span class="badge">يدوي</span>':''}</div>
- <div class="gb">المتبقي <b>${fmtGB(remaining)}</b> على <b>${on.length}</b> متصل</div>
- ${manual?'<div class="sub">عدّادات الراوتر مش متاحة، فالمستخدم من إدخالك اليدوي في الإعدادات، مش رقم مخترع.</div>':''}
+ <div class="gb" style="font-size:22px">لسه <b>${fmtGB(remaining)}</b></div><div class="gb">على <b>${on.length}</b> متصل</div>
+ ${manual?'<div class="sub">المتبقي ده من حسابك الرسمي في WE ومدخل في الإعدادات، مش عدّ من الراوتر ومش رقم مخترع.</div>':''}
  </div></div></div>`;
  h+='<div class="qgrid">'+on.map(d=>{const i=DEV.indexOf(d);
   const alloc=d.mac in QUOTA.custom?QUOTA.custom[d.mac]:equal;
@@ -1246,14 +1246,14 @@ function quotaHTML(wan){quotaResetCheck();if(!QUOTA.total)return '<div class="ca
   <div><div class="name">${esc(NAMES[d.mac]||d.name)}</div>
   <div class="gb">نصيبه <b>${fmtGB(alloc)}</b></div>
   <div class="gb">استهلك <b>${fmtGB(dUsed)}</b> (${pct.toFixed(0)}%)${dManual?' <span class="badge">يدوي</span>':''}${pct>=100?' <span class="badge">خلصت حصته</span>':pct>=80?' <span class="badge">قربت تخلص</span>':''}</div>
-  <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" style="width:auto" ${QUOTA.exempt[d.mac]?'checked':''} onchange="setExempt(${i},this.checked)"> مستثنى من القطع التلقائي</label>${/iphone/i.test(d.name)?' <span class="badge">جهازك الحالي — مستثنى تلقائيًا</span>':''}
+  <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" style="width:auto" ${QUOTA.exempt[d.mac]?'checked':''} onchange="setExempt(${i},this.checked)"> مستثنى من القطع</label>${/iphone/i.test(d.name)?' <span class="badge">جهازك الحالي — مستثنى تلقائيًا</span>':''}
   <div class="qin"><span>تخصيص GB</span><input type="number" min="0" step="any" inputmode="decimal" placeholder="${equal.toFixed(1)}" value="${d.mac in QUOTA.custom?QUOTA.custom[d.mac]:''}" onchange="setCustom(${i},this.value)"></div>
   ${dManual?`<div class="qin"><span>استهلك يدوي GB</span><input type="number" min="0" step="any" inputmode="decimal" value="${QUOTA.manualDev[d.mac]||''}" onchange="setManualDev(${i},this.value)"></div>`:''}
   </div></div></div>`}).join('')+'</div>';
  return h}
 
 function renderUsage(wan){const perDev=DEV.some(d=>d.usage.all>=0);
- const note=wan.all<0&&!perDev?'<div class="card">اتأكدنا من تشخيص راوترك: الفيرموير ده مفيهوش عدّادات استهلاك لكل جهاز، فالاستهلاك التلقائي مش متاح، والتقسيم شغال بالإدخال اليدوي.</div>':(perDev?'':'<div class="card">إجمالي الشبكة فقط: استهلاك كل جهاز لوحده غير متاح في فيرموير هذا الراوتر.</div>');
+ const note=wan.all<0&&!perDev?'<div class="card">اتأكدنا من تشخيص راوترك: الفيرموير ده مفيهوش عدّادات استهلاك لكل جهاز، فاستهلاك كل جهاز مش متاح، والمتبقي الكلي بييجي من حسابك في WE.</div>':(perDev?'':'<div class="card">إجمالي الشبكة فقط: استهلاك كل جهاز لوحده غير متاح في فيرموير هذا الراوتر.</div>');
  $('tab-usage').innerHTML=quotaHTML(wan)+note+`<div class="card"><div class="name">إجمالي الشبكة</div>
  <div class="gb">اليوم <b>${gb(wan.today)}</b> · الشهر <b>${gb(wan.month)}</b> · الإجمالي <b>${gb(wan.all)}</b></div></div>`+
  DEV.map(d=>`<div class="card"><div class="name">${esc(d.name)}</div>
@@ -1271,9 +1271,9 @@ function renameDev(i){const d=DEV[i];const v=prompt('اسم الجهاز عند�
  try{localStorage.setItem('router-names',JSON.stringify(NAMES))}catch(e){}renderDevices();renderBlocked()}
 async function block(i){const d=DEV[i];try{await api('/api/block',{mac:d.mac,blocked:!d.blocked});refresh()}
  catch(e){alert(e.message)}}
-async function loadPppoe(){const el=$('tab-pppoe');el.innerHTML='<div class="card">جارٍ القراءة…</div>';
- try{PP=await api('/api/pppoe');if(PP.diag)DIAG=PP.diag;if(!PP.interfaces.length){el.innerHTML='<div class="card">لم يتم التعرف على إعدادات PPPoE في هذا الراوتر.</div>';return}
- const p=PP.interfaces[0];el.innerHTML=`<div class="card"><div class="name">إعدادات PPPoE</div>
+async function loadPppoe(){const el=$('tab-pppoe');el.innerHTML='<div class="sub">جارٍ القراءة…</div>';
+ try{PP=await api('/api/pppoe');if(PP.diag)DIAG=PP.diag;if(!PP.interfaces.length){el.innerHTML='<div class="sub">لم يتم التعرف على إعدادات PPPoE في هذا الراوتر.</div>';return}
+ const p=PP.interfaces[0];el.innerHTML=`<div><div class="sub">دي بيانات خط الإنترنت من الشركة، مش كلمة مرور الواي فاي.</div>
  <label>اسم المستخدم</label><input id="ppUser" value="${esc(p.user)}" dir="ltr">
  <label>كلمة المرور (اتركها فارغة للإبقاء على الحالية)</label><input id="ppPass" type="password">
  <label>VLAN</label><input id="ppVlan" type="number" value="${p.vlan>=0?p.vlan:''}">
@@ -1281,7 +1281,7 @@ async function loadPppoe(){const el=$('tab-pppoe');el.innerHTML='<div class="car
  <label>VPI</label><input id="ppVpi" type="number" value="${p.vpi>=0?p.vpi:''}">
  <label>VCI</label><input id="ppVci" type="number" value="${p.vci>=0?p.vci:''}">
  <div class="err" id="ppMsg"></div><button onclick="savePppoe()">حفظ</button></div>`}
- catch(e){el.innerHTML='<div class="card err">'+esc(e.message)+'</div>'}}
+ catch(e){el.innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
 async function savePppoe(){if(!confirm('سيتم تغيير إعدادات الاتصال وقد ينقطع الإنترنت لحظيًا. متابعة؟'))return;
  $('ppMsg').textContent='جارٍ الحفظ والتحقق…';
  const num=id=>{const v=$(id).value;return v===''?null:+v};
@@ -1326,15 +1326,15 @@ let SCROLL={},CUR='devices';
 function moveInd(){const b=document.querySelector('nav button.act'),i=$('navInd');if(!b||!i)return;
  i.style.width=(b.offsetWidth-28)+'px';
  i.style.transform='translateX('+(b.offsetLeft+14)+'px)'}
-function tab(t){try{localStorage.setItem('router-tab',t)}catch(e){}
+function tab(t){if(t==='pppoe')t='settings';try{localStorage.setItem('router-tab',t)}catch(e){}
  SCROLL[CUR]=window.scrollY;CUR=t;
- for(const x of['devices','blocked','usage','pppoe','settings']){const el=$('tab-'+x);
+ for(const x of['devices','blocked','usage','settings']){const el=$('tab-'+x);
   el.classList.toggle('hide',x!==t);el.classList.remove('enter');
   if(x===t){void el.offsetWidth;el.classList.add('enter')}}
  document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.t===t;
   b.classList.toggle('act',on);b.setAttribute('aria-current',on?'page':'false')});
  moveInd();window.scrollTo(0,SCROLL[t]||0);
- if(t==='pppoe')loadPppoe();if(t==='settings')loadWifi();if(t==='devices'||t==='blocked'||t==='usage')refresh()}
+ if(t==='settings')loadWifi();if(t==='devices'||t==='blocked'||t==='usage')refresh()}
 window.addEventListener('resize',moveInd)
 async function copyDiag(){await navigator.clipboard.writeText(DIAG).catch(()=>{});
  $('setMsg').textContent='تم نسخ التشخيص (أسماء الحقول فقط).'}
