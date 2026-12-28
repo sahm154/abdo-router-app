@@ -20,8 +20,9 @@ N = grab("modulus:","publicExponent"); D = grab("privateExponent:","prime1")
 PUB_PEM = open(tmp+"/p.pem").read()
 
 STATE = {"aes": None, "counters": 1000, "blocked": [], "queues": [], "classes": [],
-         "pppoe": {"Index":0,"Name":"Internet","PPPUsername":"old@isp","PPPPassword":"x",
-                   "Encapsulation":"PPPoE","VLANID":10,"MTU":1492}}
+         "logins": 0, "logouts": 0, "busy_once": True, "stale_once": False,
+         "pppoe": {"Index":1,"Alias":"ppp0","Username":"old@isp","Password":"x",
+                   "MaxMRUSize":1492}}
 def enc(obj):
     iv = os.urandom(32)
     ct = S.aes_cbc_encrypt(STATE["aes"], iv[:16], json.dumps(obj).encode())
@@ -42,20 +43,25 @@ class Mock(BaseHTTPRequestHandler):
         if self.path == "/getRSAPublickKey":
             return self.reply(json.dumps({"RSAPublicKey":PUB_PEM}).encode())
         oid = self.path.split("oid=")[1].split("&")[0]
+        if STATE["stale_once"] and oid == "lanhosts":
+            STATE["stale_once"] = False
+            return self.reply(enc({"result":"ZCFG_SESSION_TIMEOUT"}))
         c = STATE["counters"]; STATE["counters"] += 500_000_000  # +0.5GB per read
         data = {
           "lanhosts":{"result":"ZCFG_SUCCESS","Object":[{"IPAddress":"192.168.1.5",
-            "HostName":"iPhone","PhysAddress":"AA:BB:CC:DD:EE:FF","Active":True,
-            "BytesSent":c//2,"BytesReceived":c}]},
-          "InterfaceStats":{"result":"ZCFG_SUCCESS","Object":[{"Name":"br_wan",
-            "BytesSent":c,"BytesReceived":c*2}]},
+            "HostName":"iPhone","PhysAddress":"AA:BB:CC:DD:EE:FF","Active":True}]},
+          "Device.WiFi.AccessPoint.AssociatedDevice":{"result":"ZCFG_SUCCESS",
+            "Object":[{"MACAddress":"AA:BB:CC:DD:EE:FF",
+                       "Stats":{"BytesSent":c//2,"BytesReceived":c}}]},
+          "Device.IP.Interface":{"result":"ZCFG_SUCCESS","Object":[{"Alias":"ppp0",
+            "Stats":{"BytesSent":c,"BytesReceived":c*2}}]},
           "status":{"result":"ZCFG_SUCCESS","Object":[{"ModelName":"VMG3625-T50B"}]},
           "firewall_acl":{"result":"ZCFG_SUCCESS","Object":STATE["blocked"]},
           "qos_queue":{"result":"ZCFG_SUCCESS","Object":STATE["queues"] or
             [{"Index":0,"Name":"Default","RateLimit":0,"Priority":1,"Interface":"LAN"}]},
           "qos_classifier":{"result":"ZCFG_SUCCESS","Object":STATE["classes"] or
             [{"Index":0,"Name":"DefaultC","DestMACAddress":"","QueueIndex":0}]},
-          "broadband":{"result":"ZCFG_SUCCESS","Object":[STATE["pppoe"]]},
+          "Device.PPP.Interface":{"result":"ZCFG_SUCCESS","Object":[STATE["pppoe"]]},
         }.get(oid, {"result":"ZCFG_FAIL"})
         return self.reply(enc(data))
     def do_POST(self): self.write()
@@ -64,6 +70,10 @@ class Mock(BaseHTTPRequestHandler):
     def write(self):
         body = self.rfile.read(int(self.headers.get("Content-Length",0)))
         if self.path == "/UserLogin":
+            if STATE["busy_once"]:
+                STATE["busy_once"] = False
+                return self.reply(b"Already logged in")  # plain-text busy reply
+            STATE["logins"] += 1
             o = json.loads(body)
             em = pow(int.from_bytes(base64.b64decode(o["key"]),"big"), D, N)
             em = em.to_bytes((N.bit_length()+7)//8,"big")
@@ -72,7 +82,8 @@ class Mock(BaseHTTPRequestHandler):
             assert plain["Input_Account"] == "admin"
             assert base64.b64decode(plain["Input_Passwd"]) == b"secret123"
             return self.reply(enc({"result":"ZCFG_SUCCESS","sessionkey":"sk1"}))
-        if "UserLogout" in self.path: return self.reply(b"{}")
+        if "UserLogout" in self.path:
+            STATE["logouts"] += 1; return self.reply(b"{}")
         oid = self.path.split("oid=")[1].split("&")[0]
         data = dec(body) if body else {}
         idx = int(self.path.split("Index=")[1]) if "Index=" in self.path else None
@@ -88,7 +99,7 @@ class Mock(BaseHTTPRequestHandler):
             data["Index"] = len(STATE["classes"]) + 1; STATE["classes"].append(data)
         if oid == "qos_classifier" and self.command == "DELETE":
             STATE["classes"] = [q for q in STATE["classes"] if q["Index"] != idx]
-        if oid == "broadband" and self.command == "PUT":
+        if oid == "Device.PPP.Interface" and self.command == "PUT":
             STATE["pppoe"] = data
         return self.reply(enc({"result":"ZCFG_SUCCESS","sessionkey":"sk1"}))
 
@@ -120,6 +131,8 @@ assert em.endswith(b"\x00hello")
 code,j = api("/api/login",{"host":f"127.0.0.1:{mock.server_address[1]}",
                            "user":"admin","pass":"secret123"})
 assert code == 200 and j["model"] == "VMG3625-T50B", (code,j)
+assert STATE["logouts"] >= STATE["logins"], STATE  # no hanging router session
+STATE["stale_once"] = True  # session dies mid-fetch (iOS suspend): auto re-login
 code,j = api("/api/devices"); assert code == 200, j
 d = j["devices"][0]; assert d["name"]=="iPhone" and not d["blocked"]
 assert d["usage"]["all"] == 0, d["usage"]          # first sighting = baseline
@@ -139,7 +152,8 @@ assert code == 400, (code,j)
 code,j = api("/api/pppoe",{"index":0,"user":"new@isp2","pass":"pw2","vlan":20,
                            "mtu":1480,"vpi":None,"vci":None,"confirm":True})
 assert code==200, j
-assert STATE["pppoe"]["PPPUsername"]=="new@isp2" and STATE["pppoe"]["VLANID"]==20
+assert STATE["pppoe"]["Username"]=="new@isp2" and STATE["pppoe"]["MaxMRUSize"]==1480
+assert STATE["logouts"] >= STATE["logins"], STATE
 # ledger delta unit: reset handling
 led = S.Ledger(os.path.join(tmp,"l2.json"))
 led.accumulate("M",100,200); led.accumulate("M",150,260)

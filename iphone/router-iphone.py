@@ -192,6 +192,27 @@ def _key_like(o, *needles):
         if any(n in lk for n in needles): return k
     return None
 
+def _counter_pair(h):
+    """(sent, received) bytes from an object, incl. nested TR-181 Stats dicts."""
+    sent = recv = -1
+    objs = []; _collect(h, objs)
+    for o in objs:
+        for k, v in o.items():
+            lk = re.sub(r"[^a-z]", "", k.lower())
+            if "packet" in lk or "byte" not in lk: continue
+            try: val = int(float(str(v).replace(",", "").strip()))
+            except Exception: continue
+            if any(x in lk for x in ("sent","transmit","tx","upload","outgoing")):
+                sent = max(sent, val)
+            elif any(x in lk for x in ("received","receive","rx","download","incoming")):
+                recv = max(recv, val)
+    return sent, recv
+
+def _name_of(h):
+    return " ".join(str(h.get(k, "")) for k in
+        ("Name","Alias","Interface","X_ZYXEL_InterfaceName","X_ZYXEL_IfName",
+         "X_ZYXEL_SrvName","LowerLayers","X_ZYXEL_Type","Type")).lower()
+
 class ZyxelClient:
     def __init__(self, host, https=False):
         h = host.strip()
@@ -204,7 +225,9 @@ class ZyxelClient:
             urllib.request.HTTPCookieProcessor(self.cookies),
             urllib.request.HTTPSHandler(context=ctx))
         self.aes_key = None; self.session_key = None
+        self.user = ""; self.password = ""  # RAM only, for auto re-login
         self.wan_sent = -1; self.wan_received = -1; self.diag = ""
+        self.pppoe_diag = ""
 
     def send(self, path, method, body=None):
         req = urllib.request.Request(self.base + path, method=method,
@@ -233,15 +256,23 @@ class ZyxelClient:
         return o
 
     def login(self, user, password):
+        if self.session_key: self.logout()  # never stack sessions on the router
         last = None
-        for attempt in range(2):
-            try: self._login_once(user.strip(), password.strip("\r\n")); return
+        for attempt in range(3):
+            try:
+                self._login_once(user.strip(), password.strip("\r\n"))
+                self.user, self.password = user.strip(), password.strip("\r\n")
+                return
             except RouterError as e:
                 last = e
-                if getattr(e, "retryable", False) and attempt == 0:
-                    time.sleep(0.3); continue
+                if getattr(e, "retryable", False) and attempt < 2:
+                    self.logout(); time.sleep(0.8 * (attempt + 1)); continue
                 raise
         raise last
+
+    def relogin(self):
+        if not self.user: raise RouterError("سجّل الدخول أولًا.")
+        self.logout(); self.login(self.user, self.password)
 
     def _login_once(self, user, password):
         self.cookies.clear(); self.session_key = None; self.aes_key = None
@@ -260,10 +291,16 @@ class ZyxelClient:
         payload = self._encrypt(plain)
         payload["key"] = base64.b64encode(rsa_encrypt(
             n, e, base64.b64encode(self.aes_key))).decode()
+        raw = self.send("/UserLogin", "POST", json.dumps(payload))
         try:
-            res = self._decrypt_maybe(self.send("/UserLogin", "POST", json.dumps(payload)))
+            res = self._decrypt_maybe(raw)
+            if not isinstance(res, dict): raise ValueError("not an object")
         except Exception:
-            err = RouterError("وصل رد غير مفهوم من الراوتر أثناء تسجيل الدخول. حاول مرة أخرى.")
+            low = raw.lower()
+            if any(x in low for x in ("already","logged","session","busy","in use","another")):
+                err = RouterError("الراوتر مشغول بجلسة دخول أخرى. جارٍ إغلاقها وإعادة المحاولة…")
+            else:
+                err = RouterError("وصل رد غير مفهوم من الراوتر أثناء تسجيل الدخول. حاول مرة أخرى.")
             err.retryable = True; raise err
         result = str(res.get("result", ""))
         if "SUCCESS" in result.upper() or self.session_key:
@@ -282,18 +319,43 @@ class ZyxelClient:
         err.retryable = True; raise err
 
     def logout(self):
-        try: self.send("/cgi-bin/UserLogout", "POST")
-        except Exception: pass
-        self.session_key = None
+        if self.session_key:
+            try: self.send(f"/cgi-bin/UserLogout?sessionkey={self.session_key}", "POST")
+            except Exception: pass
+        self.session_key = None; self.aes_key = None; self.cookies.clear()
 
+    _STALE = ("SESSION","LOGIN","AUTH","TIMEOUT","EXPIRE","NOT_LOGIN","NO_LOGIN")
+    def _stale(self, res):
+        return isinstance(res, dict) and res.get("result") != "ZCFG_SUCCESS" and \
+            any(x in str(res.get("result","")).upper() for x in self._STALE)
     def dal_get(self, oid):
-        return self._decrypt_maybe(self.send(
-            f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}", "GET"))
+        if not self.session_key: self.relogin()
+        try:
+            res = self._decrypt_maybe(self.send(
+                f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}", "GET"))
+        except Exception:
+            self.relogin()  # stale session after iOS suspend: fresh keys, retry once
+            res = self._decrypt_maybe(self.send(
+                f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}", "GET"))
+            return res
+        if self._stale(res):
+            self.relogin()
+            res = self._decrypt_maybe(self.send(
+                f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}", "GET"))
+        return res
 
     def dal_write(self, method, oid, index, data):
-        path = f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}"
-        if index is not None: path += f"&Index={index}"
-        res = self._decrypt_maybe(self.send(path, method, json.dumps(self._encrypt(data))))
+        if not self.session_key: self.relogin()
+        def once():
+            path = f"/cgi-bin/DAL?oid={oid}&sessionkey={self.session_key}"
+            if index is not None: path += f"&Index={index}"
+            return self._decrypt_maybe(self.send(path, method, json.dumps(self._encrypt(data))))
+        try: res = once()
+        except Exception:
+            if method == "POST": raise  # avoid duplicating a create
+            self.relogin(); res = once()
+        if self._stale(res) and method != "POST":
+            self.relogin(); res = once()
         if res.get("result") != "ZCFG_SUCCESS":
             raise RouterError("الراوتر رفض العملية: " + str(res.get("result", "unknown")))
         return res
@@ -318,19 +380,26 @@ class ZyxelClient:
             act = _bool_field(h, ["Active","X_ZYXEL_Active","IsActive","Connected",
                                   "Online","Status","ConnectionStatus"])
             d["active"] = act if act is not None else bool(d["ip"])
-            s, r = _long_field(h, SENT_FIELDS), _long_field(h, RECV_FIELDS)
+            s, r = _counter_pair(h)
             if s >= 0: d["sent"] = s
             if r >= 0: d["received"] = r
         if any(d["sent"] < 0 and d["received"] < 0 for d in by_mac.values()):
             for oid in ("LanHostInfo","Device.Hosts.Host","wlan_station_status",
-                        "Device.WiFi.AccessPoint.AssociatedDevice","dhcp_client"):
+                        "Device.WiFi.AccessPoint.AssociatedDevice","WLanInfo",
+                        "Device.WiFi.AccessPoint","dhcp_client",
+                        "Device.DHCPv4.Server.Pool.Client","EthInfo"):
                 try:
                     objs = []; _collect(self.dal_get(oid), objs)
                     diag.append(f"oid={oid} keys={sorted({k for o in objs for k in o})}")
                     for h in objs:
-                        d = by_mac.get(_mac_of(h))
+                        mac = _mac_of(h)
+                        if not mac: continue
+                        d = by_mac.get(mac)
+                        if not d and oid.endswith("AssociatedDevice"):
+                            d = by_mac.setdefault(mac, {"name":"","ip":"","mac":mac,
+                                "type":"WiFi","ssid":"","active":True,"sent":-1,"received":-1})
                         if d:
-                            s, r = _long_field(h, SENT_FIELDS), _long_field(h, RECV_FIELDS)
+                            s, r = _counter_pair(h)
                             if s >= 0: d["sent"] = s
                             if r >= 0: d["received"] = r
                 except Exception as ex:
@@ -338,23 +407,27 @@ class ZyxelClient:
                 if not any(d["sent"] < 0 and d["received"] < 0 for d in by_mac.values()):
                     break
         self.wan_sent = self.wan_received = -1
-        for oid in ("InterfaceStats", "WANInfo"):
+        fallback = (-1, -1)
+        for oid in ("InterfaceStats","WANInfo","Device.PPP.Interface",
+                    "Device.IP.Interface","EthInfo","Device.Ethernet.Interface",
+                    "cardpage_status","WLanInfo"):
             try:
                 objs = []; _collect(self.dal_get(oid), objs)
                 diag.append(f"oid={oid} keys={sorted({k for o in objs for k in o})}")
                 for h in objs:
-                    nm = " ".join(str(h.get(k,"")) for k in
-                                  ("Name","Interface","X_ZYXEL_InterfaceName")).lower()
-                    s, r = _long_field(h, SENT_FIELDS), _long_field(h, RECV_FIELDS)
+                    s, r = _counter_pair(h)
                     if s < 0 and r < 0: continue
-                    wan = any(x in nm for x in ("wan","ppp","dsl","br_wan","internet"))
-                    if wan or self.wan_sent < 0:
-                        if s >= 0: self.wan_sent = s
-                        if r >= 0: self.wan_received = r
-                    if wan: break
+                    nm = _name_of(h)
+                    if any(x in nm for x in ("wan","ppp","dsl","br_wan","internet","ptm","atm")):
+                        self.wan_sent, self.wan_received = s, r; break
+                    if fallback[0] < 0 and not any(x in nm for x in ("lan","wlan","wifi","br0")):
+                        fallback = (s, r)
                 if self.wan_sent >= 0 or self.wan_received >= 0: break
             except Exception as ex:
                 diag.append(f"oid={oid} error={type(ex).__name__}")
+        if self.wan_sent < 0 and self.wan_received < 0:
+            self.wan_sent, self.wan_received = fallback
+        if self.pppoe_diag: diag.append(self.pppoe_diag)
         self.diag = "\n".join(diag)
         for d in by_mac.values():
             if not d["name"]: d["name"] = "جهاز غير معروف"
@@ -485,13 +558,17 @@ class ZyxelClient:
 
     # PPPoE discovery-driven, same as Android v4
     def pppoe_interfaces(self):
-        out = []
-        for oid in ("broadband","wan_interface","wan","Broadband","ethwan","dsl_wan",
-                    "wan_config","internet","ppp","pppoe","wan_setting"):
+        out = []; diag = []
+        for oid in ("broadband","Device.PPP.Interface","wan_interface","wan",
+                    "Broadband","ethwan","dsl_wan","wan_config","internet","ppp",
+                    "pppoe","wan_setting","Device.IP.Interface","cardpage_status"):
             try:
                 res = self.dal_get(oid)
+                objs = []; _collect(res, objs)
+                diag.append(f"pppoe oid={oid} result={res.get('result','?')} "
+                            f"keys={sorted({k for o in objs for k in o})}")
                 if res.get("result") != "ZCFG_SUCCESS": continue
-                for i, o in enumerate(_objects_of(res) or []):
+                for i, o in enumerate(objs):
                     uk = next((k for k in ("PPPUsername","PPPUserName","Username","UserName",
                         "X_ZYXEL_PPPUsername","PPPoEUsername","AccountName") if k in o), None)
                     if not uk: continue
@@ -502,14 +579,17 @@ class ZyxelClient:
                         "passKey": key("PPPPassword","Password","PPPoEPassword","X_ZYXEL_PPPPassword"),
                         "encapKey": key("Encapsulation","X_ZYXEL_Encapsulation","ConnectionType"),
                         "vlanKey": key("VLANID","VlanId","VLAN","X_ZYXEL_VLANID","8021pVLANID"),
-                        "mtuKey": key("MTU","MaxMTUSize","X_ZYXEL_MTU"),
+                        "mtuKey": key("MTU","MaxMTUSize","MaxMRUSize","X_ZYXEL_MTU"),
                         "vpiKey": key("VPI","X_ZYXEL_VPI"), "vciKey": key("VCI","X_ZYXEL_VCI")}
                     info["encap"] = str(o.get(info["encapKey"], "")) if info["encapKey"] else ""
                     for f, k in (("vlan","vlanKey"),("mtu","mtuKey"),("vpi","vpiKey"),("vci","vciKey")):
                         info[f] = int(o[info[k]]) if info[k] and str(o.get(info[k],"")).lstrip("-").isdigit() else -1
-                    out.append(info)
+                    if not any(x["oid"] == oid and x["user"] == info["user"] for x in out):
+                        out.append(info)
                 if out: break
-            except Exception: pass
+            except Exception as ex:
+                diag.append(f"pppoe oid={oid} error={type(ex).__name__}")
+        self.pppoe_diag = "\n".join(diag)
         return out
 
     def update_pppoe(self, info, user, password, vlan, mtu, vpi, vci):
@@ -586,7 +666,8 @@ class App:
         token = secrets.token_urlsafe(32)
         with self.lock:
             self.sessions[token] = {"client": client, "host": host,
-                                    "user": user, "pass": password}
+                                    "user": user, "pass": password,
+                                    "last": time.time()}
         return token
     def record_usage(self, client, devices):
         for d in devices:
@@ -629,7 +710,8 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
 <label>كلمة المرور</label><input id="pass" type="password" autocomplete="current-password">
 <div class="err" id="loginErr"></div><button onclick="login()">دخول</button></div></section>
 
-<section id="main" class="hide"><h1 id="title">Router</h1><div class="sub" id="status"></div>
+<section id="main" class="hide"><div class="dev"><h1 id="title">Router</h1>
+<button class="small danger" onclick="logout()">خروج</button></div><div class="sub" id="status"></div>
 <div id="tab-devices"></div>
 <div id="tab-usage" class="hide"></div>
 <div id="tab-pppoe" class="hide"></div>
@@ -680,7 +762,7 @@ async function block(i){const d=DEV[i];try{await api('/api/block',{mac:d.mac,blo
 async function limit(i){try{await api('/api/limit',{mac:DEV[i].mac,ip:DEV[i].ip,
  down:+$('down'+i).value,up:+$('up'+i).value});alert('تم تطبيق حد السرعة')}catch(e){alert(e.message)}}
 async function loadPppoe(){const el=$('tab-pppoe');el.innerHTML='<div class="card">جارٍ القراءة…</div>';
- try{PP=await api('/api/pppoe');if(!PP.interfaces.length){el.innerHTML='<div class="card">لم يتم التعرف على إعدادات PPPoE في هذا الراوتر.</div>';return}
+ try{PP=await api('/api/pppoe');if(PP.diag)DIAG=PP.diag;if(!PP.interfaces.length){el.innerHTML='<div class="card">لم يتم التعرف على إعدادات PPPoE في هذا الراوتر.</div>';return}
  const p=PP.interfaces[0];el.innerHTML=`<div class="card"><div class="name">إعدادات PPPoE</div>
  <label>اسم المستخدم</label><input id="ppUser" value="${esc(p.user)}" dir="ltr">
  <label>كلمة المرور (اتركها فارغة للإبقاء على الحالية)</label><input id="ppPass" type="password">
@@ -706,7 +788,11 @@ async function copyDiag(){await navigator.clipboard.writeText(DIAG).catch(()=>{}
 async function resetLedger(){if(!confirm('تصفير دفتر الاستهلاك؟'))return;
  await api('/api/reset-ledger',{});refresh();$('setMsg').textContent='تم التصفير.'}
 setInterval(()=>{if(!$('main').classList.contains('hide'))refresh()},60000);
-async function logout(){await api('/api/logout',{});location.reload()}
+async function logout(){await api('/api/logout',{}).catch(()=>{});location.reload()}
+addEventListener('pagehide',()=>{navigator.sendBeacon&&navigator.sendBeacon('/api/logout-beacon','{}')});
+(async()=>{try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
+ $('login').classList.add('hide');$('main').classList.remove('hide');$('nav').classList.remove('hide');
+ $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';renderDevices();renderUsage(j.wan)}catch(e){}})();
 </script></body></html>"""
 
 class Handler(BaseHTTPRequestHandler):
@@ -729,7 +815,17 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}")
     def _session(self):
         m = re.search(r"router_session=([^;]+)", self.headers.get("Cookie", ""))
-        return APP.sessions.get(m.group(1)) if m else None
+        s = APP.sessions.get(m.group(1)) if m else None
+        if s and time.time() - s.get("last", 0) > 300:  # idle 5 min: drop creds
+            s["client"].logout(); APP.sessions.pop(m.group(1), None); return None
+        if s: s["last"] = time.time()
+        return s
+    @staticmethod
+    def _with_router(s, fn):
+        """login -> do -> logout, always: never leave a router session hanging."""
+        c = s["client"]; c.login(s["user"], s["pass"])
+        try: return fn(c)
+        finally: c.logout()
     def do_GET(self):
         if self.path == "/":
             body = UI.encode()
@@ -744,19 +840,23 @@ class Handler(BaseHTTPRequestHandler):
         if not s: return self._json(401, {"error": "سجّل الدخول أولًا."})
         try:
             if self.path == "/api/devices":
-                c = s["client"]; devices = c.devices(); APP.record_usage(c, devices)
-                blocked = {r["mac"] for r in c.block_rules()
-                           if r["enabled"] and r["name"].startswith(("RouterBlock-","AbdoBlock-"))}
-                for d in devices:
-                    d["blocked"] = d["mac"] in blocked
-                    d["usage"] = APP.ledger.totals(d["mac"])
-                return self._json(200, {"devices": devices, "diag": c.diag,
-                                        "wan": APP.ledger.totals("WAN")})
+                def work(c):
+                    devices = c.devices(); APP.record_usage(c, devices)
+                    blocked = {r["mac"] for r in c.block_rules()
+                               if r["enabled"] and r["name"].startswith(("RouterBlock-","AbdoBlock-"))}
+                    for d in devices:
+                        d["blocked"] = d["mac"] in blocked
+                        d["usage"] = APP.ledger.totals(d["mac"])
+                    return {"devices": devices, "diag": c.diag,
+                            "wan": APP.ledger.totals("WAN")}
+                return self._json(200, self._with_router(s, work))
             if self.path == "/api/pppoe":
-                ifs = s["client"].pppoe_interfaces()
-                s["pppoe"] = ifs
-                return self._json(200, {"interfaces": [
-                    {k: i[k] for k in ("name","user","vlan","mtu","vpi","vci")} for i in ifs]})
+                def work(c):
+                    ifs = c.pppoe_interfaces(); s["pppoe"] = ifs
+                    return {"interfaces": [
+                        {k: i[k] for k in ("name","user","vlan","mtu","vpi","vci")} for i in ifs],
+                        "diag": (c.diag + "\n" + c.pppoe_diag).strip()}
+                return self._json(200, self._with_router(s, work))
         except Exception as e:
             return self._json(502, {"error": str(e)})
         return self._json(404, {"error": "غير موجود"})
@@ -766,6 +866,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/login":
             host = str(data.get("host", "")).strip()
             if not host: return self._json(400, {"error": "أدخل عنوان الراوتر."})
+            for tok, old in list(APP.sessions.items()):
+                if old["host"] == host:
+                    old["client"].logout(); APP.sessions.pop(tok, None)
             c = ZyxelClient(host, https=bool(data.get("https")))
             try:
                 c.login(str(data.get("user", "")), str(data.get("pass", "")))
@@ -775,6 +878,7 @@ class Handler(BaseHTTPRequestHandler):
                     model = str(st.get("ModelName", st.get("ProductClass",
                                 st.get("X_ZYXEL_ModelName", ""))))
                 except Exception: pass
+                finally: c.logout()  # verified; do not hold the router session
                 token = APP.new_session(c, host, str(data.get("user", "")),
                                         str(data.get("pass", "")))
                 return self._json(200, {"ok": True, "model": model},
@@ -782,33 +886,37 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json(401, {"error": str(e)})
         s = self._session()
+        if self.path in ("/api/logout", "/api/logout-beacon"):
+            if s: s["client"].logout()
+            m = re.search(r"router_session=([^;]+)", self.headers.get("Cookie", ""))
+            if m: APP.sessions.pop(m.group(1), None)
+            return self._json(200, {"ok": True})
         if not s: return self._json(401, {"error": "سجّل الدخول أولًا."})
-        c = s["client"]
         try:
             if self.path == "/api/block":
-                (c.block if data.get("blocked") else c.unblock)(str(data["mac"]))
+                self._with_router(s, lambda c: (c.block if data.get("blocked")
+                                                else c.unblock)(str(data["mac"])))
             elif self.path == "/api/limit":
                 down, up = int(data.get("down", 0)), int(data.get("up", 0))
                 if not (0 <= down <= 30 and 0 <= up <= 30):
                     return self._json(400, {"error": "الحد من 0 إلى 30 ميجا."})
-                c.set_limit(str(data["mac"]), str(data.get("ip", "")), down, up)
+                self._with_router(s, lambda c: c.set_limit(
+                    str(data["mac"]), str(data.get("ip", "")), down, up))
             elif self.path == "/api/pppoe":
                 if not data.get("confirm"):
                     return self._json(400, {"error": "يلزم التأكيد قبل تغيير PPPoE."})
-                ifs = s.get("pppoe") or c.pppoe_interfaces()
-                idx = int(data.get("index", 0))
-                if idx >= len(ifs):
-                    return self._json(400, {"error": "لم يتم التعرف على إعدادات PPPoE."})
-                c.update_pppoe(ifs[idx], str(data.get("user", "")),
-                               str(data.get("pass", "")), data.get("vlan"),
-                               data.get("mtu"), data.get("vpi"), data.get("vci"))
-                s["pppoe"] = None
+                def work(c):
+                    ifs = s.get("pppoe") or c.pppoe_interfaces()
+                    idx = int(data.get("index", 0))
+                    if idx >= len(ifs):
+                        raise RouterError("لم يتم التعرف على إعدادات PPPoE.")
+                    c.update_pppoe(ifs[idx], str(data.get("user", "")),
+                                   str(data.get("pass", "")), data.get("vlan"),
+                                   data.get("mtu"), data.get("vpi"), data.get("vci"))
+                    s["pppoe"] = None
+                self._with_router(s, work)
             elif self.path == "/api/reset-ledger":
                 APP.ledger.reset()
-            elif self.path == "/api/logout":
-                c.logout()
-                m = re.search(r"router_session=([^;]+)", self.headers.get("Cookie", ""))
-                if m: APP.sessions.pop(m.group(1), None)
             else:
                 return self._json(404, {"error": "غير موجود"})
             return self._json(200, {"ok": True})
