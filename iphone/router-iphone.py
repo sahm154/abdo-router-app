@@ -7,7 +7,7 @@ Ledger persists in ~/Documents. No threads/forks: usage polls on refresh
 and every 60s while the page is open; iOS suspends a-Shell in background.
 """
 import base64, copy, datetime, hashlib, http.cookiejar, json, os, re, secrets
-import socket, ssl, sys, time, urllib.request, urllib.error
+import socket, ssl, subprocess, sys, threading, time, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -717,7 +717,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         if cookie: self.send_header("Set-Cookie", cookie)
-        self.end_headers(); self.wfile.write(body)
+        self.end_headers()
+        try: self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError): pass
     def _body(self):
         n = int(self.headers.get("Content-Length", 0))
         return json.loads(self.rfile.read(n) or b"{}")
@@ -730,7 +732,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
-            self.end_headers(); self.wfile.write(body); return
+            self.end_headers()
+            try: self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError): pass
+            return
         s = self._session()
         if not s: return self._json(401, {"error": "سجّل الدخول أولًا."})
         try:
@@ -806,12 +811,35 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._json(502, {"error": str(e)})
 
+class Server(HTTPServer):
+    daemon_threads = True
+    def handle_error(self, request, client_address):
+        pass  # WKWebView drops polls; never crash/print tracebacks for that
+
 def main():
-    server = HTTPServer(("127.0.0.1", PORT), Handler)
-    print(f"Router iPhone: http://127.0.0.1:{PORT}")
-    print("افتح Safari على http://127.0.0.1:8080 وسيب a-Shell شغال. Ctrl+C للإيقاف.")
-    try: server.serve_forever()
-    except KeyboardInterrupt: pass
+    server = Server(("127.0.0.1", PORT), Handler)
+    url = f"http://127.0.0.1:{PORT}"
+    print(f"Router iPhone: {url}")
+    # iOS suspends a-Shell in background, so Safari cannot reach this server.
+    # Open the UI in a-Shell's own internal browser (same app, foreground).
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    opened = False
+    if os.environ.get("TERM_PROGRAM") == "a-Shell" or "a-Shell" in os.environ.get("APPNAME", ""):
+        try:
+            subprocess.run(["internalbrowser", url], capture_output=True, timeout=10)
+            opened = True
+        except Exception:
+            pass
+    if opened:
+        print("اتفتحت الواجهة جوه a-Shell. للرجوع للترمينال دوس زرار الترمينال فوق.")
+    else:
+        print(f"افتح الواجهة بأمر: internalbrowser {url}")
+    print("Ctrl+C للإيقاف.")
+    try:
+        while t.is_alive(): t.join(1)
+    except KeyboardInterrupt:
+        server.shutdown()
 
 if __name__ == "__main__":
     main()
