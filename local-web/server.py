@@ -773,10 +773,18 @@ def lan_ip():
 UI = r"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Router</title><style>
-*{box-sizing:border-box}body{margin:0;background:#000;color:#fff;font-family:-apple-system,'Segoe UI',Tahoma,sans-serif}
-.wrap{max-width:560px;margin:auto;padding:18px 16px 96px}
-h1{font-size:28px;margin:8px 0 2px}.sub{color:#a8a8a8;font-size:14px;margin-bottom:18px}
-.card{background:#101010;border:1px solid #222;border-radius:18px;padding:16px;margin:12px 0}
+/* Hallmark/awesome-design-md taste: true-black, mint, bordered panels, big Arabic */
+:root{--bg:#000;--card:#101010;--elev:#161616;--line:#262626;--text:#fff;--muted:#a8a8a8;--mint:#2fbf9b;--red:#ff8a80;--font:-apple-system,'Segoe UI',Tahoma,sans-serif}
+*{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:17px;line-height:1.55}
+.wrap{max-width:560px;margin:auto;padding:20px 16px 104px}
+h1{font-size:30px;margin:8px 0 2px;letter-spacing:-.5px}.sub{color:var(--muted);font-size:15px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin:14px 0}
+.hero{display:flex;align-items:center;gap:16px;border-color:#1d3a32}
+.hero .num{font-size:52px;font-weight:800;color:var(--mint);line-height:1;min-width:64px;text-align:center}
+.hero .lbl{font-size:19px;font-weight:700}.hero .meta2{color:var(--muted);font-size:14px;margin-top:2px}
+.badge{display:inline-block;background:#123a30;color:var(--mint);border:1px solid #1d5a4a;border-radius:999px;padding:1px 10px;font-size:12px;font-weight:700;margin-inline-start:8px;vertical-align:2px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+nav svg{width:21px;height:21px;display:block;margin:0 auto 3px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 label{display:block;color:#a8a8a8;font-size:13px;margin:12px 0 6px}
 input{width:100%;background:#1a1a1a;border:1px solid #2a2a2a;color:#fff;border-radius:12px;padding:13px;font-size:16px}
 button{background:#2fbf9b;color:#00150f;border:0;border-radius:12px;padding:13px 18px;font-size:16px;font-weight:700;width:100%;margin-top:16px}
@@ -814,13 +822,14 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
  <div class="err" id="setMsg"></div></div></div>
 </section></div>
 <nav id="nav" class="hide">
-<button data-t="devices" class="act" onclick="tab('devices')">الأجهزة</button>
-<button data-t="blocked" onclick="tab('blocked')">المحظورين</button>
-<button data-t="usage" onclick="tab('usage')">الاستهلاك</button>
-<button data-t="pppoe" onclick="tab('pppoe')">PPPoE</button>
-<button data-t="settings" onclick="tab('settings')">الإعدادات</button></nav>
+<button data-t="devices" class="act" onclick="tab('devices')"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>الأجهزة</button>
+<button data-t="blocked" onclick="tab('blocked')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.5 5.5l13 13"/></svg>المحظورين</button>
+<button data-t="usage" onclick="tab('usage')"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>الاستهلاك</button>
+<button data-t="pppoe" onclick="tab('pppoe')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg>PPPoE</button>
+<button data-t="settings" onclick="tab('settings')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2"/></svg>الإعدادات</button></nav>
 <script>
-let DEV=[],BLOCKED=[],DIAG='',PP=null;
+let DEV=[],BLOCKED=[],LINE={},DIAG='',PP=null;
+let NAMES={},KNOWN=null;try{NAMES=JSON.parse(localStorage.getItem('router-names')||'{}');const k=localStorage.getItem('router-known');KNOWN=k?new Set(JSON.parse(k)):null}catch(e){}
 const $=id=>document.getElementById(id);
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',
  headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
@@ -833,18 +842,25 @@ async function login(){$('loginErr').textContent='جارٍ الدخول…';
  $('nav').classList.remove('hide');$('title').textContent=j.model||'Router';refresh()}
  catch(e){$('loginErr').textContent=e.message}}
 async function refresh(){try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
- $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';BLOCKED=j.blocked||[];renderDevices();renderBlocked();renderUsage(j.wan)}
+ $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';BLOCKED=j.blocked||[];LINE=j.line||{};renderDevices();renderBlocked();renderUsage(j.wan);
+ try{localStorage.setItem('router-known',JSON.stringify(DEV.map(d=>d.mac)));if(!KNOWN)KNOWN=new Set(DEV.map(d=>d.mac))}catch(e){}}
  catch(e){$('status').textContent=e.message}}
 let LIM={},ST={};try{LIM=JSON.parse(localStorage.getItem('router-limits')||'{}')}catch(e){}
 function saveLim(){try{localStorage.setItem('router-limits',JSON.stringify(LIM))}catch(e){}}
 function limState(d){if(!ST[d.mac]){const a=LIM[d.mac]||{down:0,up:0};
  ST[d.mac]={down:a.down,up:a.up,ad:a.down,au:a.up,dirty:false,msg:''}}return ST[d.mac]}
 function limLabel(v){return v>0?v+' Mbps':'بدون حد'}
-function renderDevices(){$('tab-devices').innerHTML=DEV.map((d,i)=>{const s=limState(d);
+function rate(v){const n=+v;if(!isFinite(n)||n<=0)return'';return '<bdi dir="ltr">'+(n>=1000?(n/1000).toFixed(1):n)+' Mbps</bdi>'}
+function renderDevices(){const on=DEV.filter(d=>d.active).length;
+ const lineBits=[LINE.ssid?'شبكة '+esc(LINE.ssid):'',rate(LINE.down)?'تنزيل الخط '+rate(LINE.down):'',rate(LINE.up)?'رفع الخط '+rate(LINE.up):''].filter(Boolean).join(' · ');
+ const hero=`<div class="card hero"><div class="num">${on}</div><div><div class="lbl">جهاز متصل الآن</div>
+ <div class="meta2">${BLOCKED.length} محظور${lineBits?' · '+lineBits:''}</div></div></div>`;
+ $('tab-devices').innerHTML=hero+DEV.map((d,i)=>{const s=limState(d);
  return `<div class="card">
- <div class="dev"><div><div class="name"><span class="dot ${d.active?'on':''}"></span>${esc(d.name)}</div>
+ <div class="dev"><div><div class="name"><span class="dot ${d.active?'on':''}"></span>${esc(NAMES[d.mac]||d.name)}${KNOWN&&!KNOWN.has(d.mac)?'<span class="badge">جديد</span>':''}</div>
  <div class="meta">${esc(d.ip)} · ${esc(d.mac)}</div></div>
- <button class="small ${d.blocked?'ghost':'danger'}" title="حظر إنترنت IPv4" onclick="block(${i})">${d.blocked?'فك الحظر':'حظر'}</button></div>
+ <div style="display:flex;flex-direction:column;gap:8px"><button class="small ${d.blocked?'ghost':'danger'}" title="حظر إنترنت IPv4" onclick="block(${i})">${d.blocked?'فك الحظر':'حظر'}</button>
+ <button class="small ghost" onclick="renameDev(${i})">تسمية</button></div></div>
  <div class="gb">اليوم <b>${gb(d.usage.today)}</b> · الشهر <b>${gb(d.usage.month)}</b> · الإجمالي <b>${gb(d.usage.all)}</b></div>
  <div class="gb">الحد الحالي: تنزيل <b>${limLabel(s.ad)}</b> · رفع <b>${limLabel(s.au)}</b></div>
  <div class="row"><span>تنزيل <b id="dv${i}">${limLabel(s.down)}</b></span><input type="range" min="0" max="30" value="${s.down}" id="down${i}" oninput="slide(${i},'down',this.value)"></div>
@@ -879,6 +895,9 @@ function renderBlocked(){$('tab-blocked').innerHTML=BLOCKED.length?BLOCKED.map((
  :'<div class="card">مفيش أجهزة محظورة</div>'}
 async function unblockRule(i){const b=BLOCKED[i];try{await api('/api/block',{mac:b.mac,index:b.index,blocked:false});refresh()}
  catch(e){alert(e.message)}}
+function renameDev(i){const d=DEV[i];const v=prompt('اسم الجهاز عندك (محلي على جهازك بس):',NAMES[d.mac]||d.name);
+ if(v===null)return;if(v.trim())NAMES[d.mac]=v.trim();else delete NAMES[d.mac];
+ try{localStorage.setItem('router-names',JSON.stringify(NAMES))}catch(e){}renderDevices();renderBlocked()}
 async function block(i){const d=DEV[i];try{await api('/api/block',{mac:d.mac,blocked:!d.blocked});refresh()}
  catch(e){alert(e.message)}}
 async function loadPppoe(){const el=$('tab-pppoe');el.innerHTML='<div class="card">جارٍ القراءة…</div>';
@@ -965,7 +984,15 @@ class Handler(BaseHTTPRequestHandler):
                     for d in devices:
                         d["blocked"] = d["mac"] in blocked
                         d["usage"] = APP.ledger.totals(d["mac"])
-                    return {"devices": devices, "blocked": blocked_list, "diag": c.diag,
+                    line = {}
+                    try:
+                        raw = c.dal_get("cardpage_status", timeout=3, retry=False).get("Object") or []
+                        o = raw[0] if raw and isinstance(raw[0], dict) else {}
+                        for src, dst in (("DownstreamCurrRate","down"),("UpstreamCurrRate","up"),
+                                         ("SSID","ssid"),("DSLUpTime","dsl_up"),("ConnectionUptime","conn_up")):
+                            if o.get(src) not in (None, ""): line[dst] = o[src]
+                    except Exception: pass
+                    return {"devices": devices, "blocked": blocked_list, "line": line, "diag": c.diag,
                             "wan": APP.ledger.totals("WAN")}
                 return self._json(200, self._with_router(s, work))
             if self.path == "/api/pppoe":

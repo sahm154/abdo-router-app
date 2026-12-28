@@ -56,6 +56,7 @@ class Mock(BaseHTTPRequestHandler):
           "qos_classifier":{"result":"ZCFG_SUCCESS","Object":STATE["classes"] or
             [{"Index":0,"Name":"DefaultC","DestMACAddress":"","QueueIndex":0}]},
           "broadband":{"result":"ZCFG_SUCCESS","Object":[STATE["pppoe"]]},
+          "cardpage_status":{"result":"ZCFG_SUCCESS","Object":[{"SSID":"HomeWiFi","DownstreamCurrRate":30720,"UpstreamCurrRate":5120}]},
         }.get(oid, {"result":"ZCFG_FAIL"})
         return self.reply(enc(data))
     def do_POST(self): self.write()
@@ -130,6 +131,7 @@ code,j = api("/api/block",{"mac":d["mac"],"blocked":True}); assert code==200,j
 code,j = api("/api/devices"); assert j["devices"][0]["blocked"] is True
 code,j = api("/api/block",{"mac":d["mac"],"blocked":False}); assert code==200,j
 code,j = api("/api/devices"); assert j["blocked"] == [], j["blocked"]  # empty state
+assert j["line"]["ssid"]=="HomeWiFi" and j["line"]["down"]==30720, j["line"]
 STATE["blocked"].append({"Enable":True,"Name":"RouterBlock-223344556677","Target":"Drop",
     "MACAddress":"22:33:44:55:66:77","Index":7,"Order":1})  # offline device rule
 code,j = api("/api/devices")
