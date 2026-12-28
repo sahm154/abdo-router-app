@@ -171,7 +171,7 @@ def _collect(v, out, depth=0):
 
 def _mac_of(h):
     for n in ("PhysAddress","MACAddress","MacAddress","MAC","Mac","X_ZYXEL_MACAddress",
-              "AssociatedDeviceMACAddress","StationMAC","ClientMAC"):
+              "AssociatedDeviceMACAddress","StationMAC","ClientMAC","SrcMACAddress","SourceMACAddress","SrcMac","X_ZYXEL_SrcMACAddress"):
         m = str(h.get(n, "")).strip()
         if MAC_RE.match(m): return m.replace("-", ":").upper()
     return ""
@@ -441,7 +441,7 @@ class ZyxelClient:
             if r >= 0: d["received"] = r
         cache = _PROBE_CACHE.setdefault(self.host_key, {})
         if any(d["sent"] < 0 and d["received"] < 0 for d in by_mac.values()):
-            dev_oids = ("LanHostInfo","Device.Hosts.Host","wlan_station_status",
+            dev_oids = ("qos_classification","qos_queue","qos","Device.QoS.Classification","Device.QoS.Queue","traffic_status","wlan_table","nat_session","LanHostInfo","Device.Hosts.Host","wlan_station_status",
                         "Device.WiFi.AccessPoint.AssociatedDevice","WLanInfo",
                         "Device.WiFi.AccessPoint","dhcp_client",
                         "Device.DHCPv4.Server.Pool.Client","EthInfo","wlan_station",
@@ -453,8 +453,12 @@ class ZyxelClient:
                     diag.append(f"oid={oid} paths={sorted(_key_paths(_res))}")
                     for h in objs:
                         mac = _mac_of(h)
+                        d = by_mac.get(mac) if mac else None
+                        if not d:  # QoS classifier may carry only the device IP
+                            ip = str(h.get("SrcIPAddress", h.get("SourceIPAddress", h.get("IPAddress",""))))
+                            d = next((x for x in by_mac.values() if ip and x["ip"]==ip), None)
+                            if d: mac = d["mac"]
                         if not mac: continue
-                        d = by_mac.get(mac)
                         if not d and oid.endswith("AssociatedDevice"):
                             d = by_mac.setdefault(mac, {"name":"","ip":"","mac":mac,
                                 "type":"WiFi","ssid":"","active":True,"sent":-1,"received":-1})
