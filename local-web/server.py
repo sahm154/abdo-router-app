@@ -956,15 +956,15 @@ UI = r"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
    oversized light type, hairlines, generous spacing, floating pill nav.
    Hallmark floor: tokens only, focus-visible, reduced-motion, overflow clip. */
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap');
-:root{--bg:#080a09;--card:#101312;--elev:#171b19;--line:rgba(244,242,236,.09);--line2:rgba(244,242,236,.16);--text:#f4f2ec;--muted:#a9aea9;--faint:#7d837d;--mint:#3ecfa5;--mint-dim:#12362c;--red:#ff9d94;--red-dim:#331716;--sand:#d9c9a8;--font:'Cairo','SF Arabic',-apple-system,'Noto Kufi Arabic','Segoe UI',Tahoma,sans-serif}
+:root{--bg:#f7f1e3;--card:#fffdf7;--elev:#fbf6ea;--line:rgba(23,53,42,.10);--line2:rgba(23,53,42,.20);--text:#17352a;--muted:#5c6a60;--faint:#8b948a;--mint:#0e9f76;--mint-dim:#e0f3ea;--red:#c24b38;--red-dim:#fdeae4;--sand:#d98a2b;--deep:#0c4a38;--amber:#f2a33c;--coral:#ef6f5c;--font:'Cairo','SF Arabic',-apple-system,'Noto Kufi Arabic','Segoe UI',Tahoma,sans-serif}
 *{box-sizing:border-box}html,body{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:17px;line-height:1.75;font-weight:400;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 .wrap{max-width:560px;margin:auto;padding:34px 20px 128px}
 h1{font-size:46px;font-weight:600;line-height:1.15;margin:10px 0 4px;letter-spacing:-.5px;overflow-wrap:break-word}
 .sub{color:var(--muted);font-size:15px;line-height:1.7;margin-bottom:22px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:26px;padding:24px 22px;margin:16px 0;box-shadow:inset 0 1px 0 rgba(244,242,236,.05);animation:rise .45s ease both}
+.card{background:var(--card);border:1px solid var(--line);border-radius:26px;padding:24px 22px;margin:16px 0;box-shadow:0 12px 32px rgba(120,90,40,.08);animation:rise .45s ease both}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-.hero{display:flex;align-items:center;gap:12px;padding:26px 20px;flex-wrap:wrap;background:linear-gradient(160deg,#121614,var(--card) 60%)}
+.hero{display:flex;align-items:center;gap:12px;padding:26px 20px;flex-wrap:wrap;background:linear-gradient(150deg,#0c4a38,#0e7a5c 70%,#12997a);color:#fdf8ec;border:0}
 .hero .num{font-size:64px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text);line-height:.95;min-width:56px;text-align:center}
 .hero>div:nth-child(2){flex:1;min-width:128px}.hero .lbl{font-size:20px;white-space:nowrap;font-weight:700;line-height:1.45}
 .hero .meta2{color:var(--muted);font-size:14px;line-height:1.8;margin-top:4px}
@@ -973,7 +973,7 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 label{display:block;color:var(--muted);font-size:14px;font-weight:600;margin:16px 0 7px}
 input{font:inherit;font-weight:600;width:100%;background:var(--elev);border:1px solid var(--line);color:var(--text);border-radius:16px;padding:14px 16px;font-size:16px;transition:border-color .18s ease}
 input:focus{border-color:var(--line2);outline:none}
-button{font:inherit;background:var(--text);color:#0a0c0b;border:0;border-radius:999px;padding:15px 20px;font-size:16px;font-weight:700;width:100%;margin-top:18px;cursor:pointer;transition:transform .15s ease,opacity .15s ease,background .15s ease,color .15s ease}
+button{font:inherit;background:var(--deep);color:#fdf8ec;border:0;border-radius:999px;padding:15px 20px;font-size:16px;font-weight:700;width:100%;margin-top:18px;cursor:pointer;transition:transform .15s ease,opacity .15s ease,background .15s ease,color .15s ease}
 button:active{transform:scale(.98)}
 button.ghost{background:transparent;color:var(--text);border:1px solid var(--line2)}
 button.danger{background:var(--red-dim);color:var(--red)}
@@ -982,14 +982,14 @@ button.small{width:auto;padding:9px 18px;font-size:14px;margin:0}
 .dev{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
 .name{font-weight:700;font-size:19px;line-height:1.45}
 .meta{color:var(--faint);font-size:13px;font-weight:400;direction:ltr;text-align:right;font-variant-numeric:tabular-nums;margin-top:2px}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#4a4f4a;margin-left:7px;vertical-align:2px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#cfd4c8;margin-left:7px;vertical-align:2px}
 .dot.on{background:var(--mint);box-shadow:0 0 0 4px rgba(62,207,165,.14)}
 .gb{font-size:15px;margin-top:8px;font-variant-numeric:tabular-nums}.gb b{color:var(--mint)}
 .row{display:flex;gap:10px;align-items:center;margin-top:16px}.row span{color:var(--muted);font-size:13px;font-weight:600;min-width:82px}
 input[type=range]{flex:1;accent-color:var(--mint);padding:0;background:transparent;border:0}
-nav{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));left:14px;right:14px;max-width:532px;margin:auto;background:rgba(16,19,18,.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line2);border-radius:999px;display:flex;padding:6px;box-shadow:0 18px 44px rgba(0,0,0,.55);z-index:10}
+nav{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));left:14px;right:14px;max-width:532px;margin:auto;background:rgba(255,253,247,.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line2);border-radius:999px;display:flex;padding:6px;box-shadow:0 18px 44px rgba(120,90,40,.22);z-index:10}
 nav button{flex:1;background:transparent;color:var(--faint);border-radius:999px;margin:0;padding:9px 2px;font-size:12px;font-weight:600;line-height:1.35;transition:color .18s ease,background .18s ease}
-nav button.act{color:#07120e;background:var(--mint)}
+nav button.act{color:#fdf8ec;background:var(--deep)}
 nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .hide{display:none}pre{white-space:pre-wrap;color:var(--muted);font-size:12px;direction:ltr;text-align:left}
 .donutWrap{display:flex;align-items:center;gap:18px}.donut{position:relative;flex:none}
@@ -1019,6 +1019,24 @@ nav svg{width:21px;height:21px;display:block;margin:0 auto 2px;stroke:currentCol
 .rviz .ring{fill:none;stroke:var(--line);stroke-dasharray:2 5}
 .rviz.big{width:132px;height:132px;margin:6px 0 2px}
 @media (prefers-reduced-motion:reduce){.rviz .wave,.rviz .led,.rviz .orbit,.rviz .orbit2{animation:none}}
+
+/* Light colourful edition: cream stage, deep green, amber + coral accents */
+body{background-image:radial-gradient(560px 380px at 110% -60px,rgba(242,163,60,.20),transparent 65%),radial-gradient(520px 420px at -120px 32%,rgba(14,159,118,.14),transparent 65%),radial-gradient(460px 360px at 115% 78%,rgba(239,111,92,.12),transparent 65%);background-attachment:fixed}
+h1{color:var(--deep);font-weight:800}
+.hero .num{color:#fdf8ec}.hero .meta2{color:rgba(253,248,236,.78)}
+.hero .rviz .body{fill:rgba(253,248,236,.14);stroke:rgba(253,248,236,.45)}
+.hero .rviz .ant{stroke:#fdf8ec}.hero .rviz .wave{stroke:var(--amber)}
+.hero .rviz .led{fill:var(--amber)}.hero .rviz .sat{fill:var(--amber)}.hero .rviz .sat2{fill:var(--coral)}
+.hero .rviz .ring{stroke:rgba(253,248,236,.30)}
+.badge{background:#fdeeda;color:#9a5a12}
+button.ghost{background:#fffdf7}
+#tab-devices .card:not(.hero){border-top:5px solid var(--mint)}
+#tab-devices .card:not(.hero):nth-child(3n){border-top-color:var(--amber)}
+#tab-devices .card:not(.hero):nth-child(3n+1){border-top-color:var(--coral)}
+#tab-usage .card{border-top:5px solid var(--amber)}
+#tab-usage .card:nth-child(2n){border-top-color:var(--mint)}
+input[type=range]{accent-color:var(--coral)}
+.rviz .body{fill:#fffdf7}
 </style></head><body><div class="wrap">
 <section id="splash"><svg class="rviz big" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg><h1>Router</h1><div class="sub">جارٍ الدخول…</div></section>
 <section id="login" class="hide"><svg class="rviz big" viewBox="0 0 120 120" aria-hidden="true"><circle class="ring" cx="60" cy="62" r="46"/><circle class="ring" cx="60" cy="62" r="34"/><g class="orbit"><circle class="sat" cx="60" cy="16" r="3.4"/></g><g class="orbit2"><circle class="sat2" cx="60" cy="28" r="2.8"/></g><path class="ant" d="M42 66 L30 38"/><path class="ant" d="M78 66 L90 38"/><circle class="sat" cx="30" cy="36" r="3"/><circle class="sat" cx="90" cy="36" r="3"/><path class="wave" d="M50 52a14 14 0 0 1 20 0"/><path class="wave w2" d="M44 45a23 23 0 0 1 32 0"/><path class="wave w3" d="M38 38a32 32 0 0 1 44 0"/><rect class="body" x="34" y="66" width="52" height="20" rx="9"/><circle class="led" cx="46" cy="76" r="3"/><circle class="led" cx="58" cy="76" r="3" style="animation-delay:.4s"/><circle class="led" cx="70" cy="76" r="3" style="animation-delay:.8s"/></svg><h1>Router</h1><div class="sub">تسجيل الدخول إلى الراوتر</div><div class="err">تحذير: الموقع ده HTTP على شبكة البيت بس. شغّله على شبكة موثوقة فقط، مش شبكة ضيوف، وما تعرضوش على الإنترنت.</div>
@@ -1133,10 +1151,10 @@ function saveQuota(){QUOTA.total=Math.max(0,+$('qTotal').value||0);
  if(wantCut&&!QUOTA.autoCut&&!confirm('تشغيل القطع التلقائي؟ اللي يخلص حصته هيتحظر من الراوتر. جهازك الحالي (iPhone) مستثنى تلقائيًا.')){$('qAutoCut').checked=false;return}
  QUOTA.autoCut=wantCut;saveQuotaLS();
  $('qMsg').textContent='اتحفظ. شوف التقسيم والدوائر في تبويب الاستهلاك.';refresh()}
-const QCOLORS=['#3ecfa5','#8fe3c8','#1f9d78','#c9efdd','#2bb98d','#b7a67f','#5fd8b4','#d9c9a8'];
+const QCOLORS=['#0e9f76','#f2a33c','#ef6f5c','#1b7f9e','#2a9d8f','#e9b44c','#d95d39','#0c6b52'];
 function donut(pct,color,size,center,sub){const r=42,c=2*Math.PI*r,p=Math.max(0,Math.min(100,pct));
  return `<div class="donut" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}" viewBox="0 0 100 100">
- <circle cx="50" cy="50" r="${r}" fill="none" stroke="#262626" stroke-width="11"/>
+ <circle cx="50" cy="50" r="${r}" fill="none" stroke="#eee1c8" stroke-width="11"/>
  <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="11" stroke-linecap="round"
  stroke-dasharray="${(c*p/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 50 50)"/></svg>
  <div class="ctr"><b>${center}</b><span>${sub}</span></div></div>`}
