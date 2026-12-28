@@ -269,7 +269,7 @@ class ZyxelClient:
         self.user = ""; self.password = ""  # RAM only, for auto re-login
         self.host_key = h
         self.wan_sent = -1; self.wan_received = -1; self.diag = ""; self.usage_note = ""
-        self.pppoe_diag = ""
+        self.pppoe_diag = ""; self.wifi_diag = ""
 
     def send(self, path, method, body=None, timeout=8):
         req = urllib.request.Request(self.base + path, method=method,
@@ -486,6 +486,7 @@ class ZyxelClient:
         self.usage_note = "" if (self.wan_sent>=0 or self.wan_received>=0) else \
             "الراوتر لا يرسل عدّادات استهلاك في هذا الفيرموير."
         if self.pppoe_diag: diag.append(self.pppoe_diag)
+        if self.wifi_diag: diag.append(self.wifi_diag)
         self.diag = "\n".join(diag)
         for d in by_mac.values():
             if not d["name"]: d["name"] = "جهاز غير معروف"
@@ -701,6 +702,94 @@ class ZyxelClient:
                 return
         raise RouterError("تعذر التحقق من الحفظ. تحقق من صفحة الراوتر.")
 
+    # Wi-Fi + reboot, discovery-driven like PPPoE. Public DAL references
+    # (zyxel-mcp, EX5601/VMG family): SSIDs via Device.WiFi.SSID / WLanInfo,
+    # reboot via POST /cgi-bin/Reboot. Fields unconfirmed on VMG3625-T50B,
+    # so: read first, write only recognized fields, diagnostic lists names.
+    WIFI_OIDS = ("wlan","wifi","WLanInfo","Device.WiFi.SSID",
+                 "Device.WiFi.AccessPoint","wlan_config","wireless","ssid")
+    def wifi_networks(self):
+        out = []; diag = []; seen = set()
+        for oid in self.WIFI_OIDS + ("reboot","restart","device_info",
+                                     "BasicInformation","SysInfo"):
+            try:
+                res = self.dal_get(oid, timeout=3, retry=False)
+                diag.append(f"wifi oid={oid} result={res.get('result','?')} "
+                            f"paths={sorted(_key_paths(res))}")
+                if oid not in self.WIFI_OIDS or res.get("result") != "ZCFG_SUCCESS":
+                    continue
+                objs = []; _collect(res, objs)
+                for i, o in enumerate(objs):
+                    sk = next((k for k in ("SSID","Ssid","ssid","X_ZYXEL_SSID",
+                        "WirelessNetworkName") if str(o.get(k,"")).strip()), None)
+                    if not sk: continue
+                    pk = next((k for k in ("KeyPassphrase","PreSharedKey","PSK",
+                        "Psk","wifiPassword","WpaPsk","WPAPSK","Passphrase",
+                        "Password","X_ZYXEL_KeyPassphrase") if k in o), None)
+                    # TR-181: password may live in nested Security object
+                    sec = o.get("Security") if isinstance(o.get("Security"), dict) else None
+                    if not pk and sec:
+                        pk = next((k for k in ("KeyPassphrase","PreSharedKey")
+                                   if k in sec), None)
+                    band = str(o.get("OperatingFrequencyBand", o.get("Band","")))
+                    key = (oid, str(o[sk]), band)
+                    if key in seen: continue
+                    seen.add(key)
+                    out.append({"oid": oid,
+                        "index": int(o.get("Index", o.get("index", o.get("Iid", i)))),
+                        "raw": o, "ssid": str(o[sk]), "ssidKey": sk,
+                        "passKey": pk, "passInSecurity": bool(pk and sec and pk in sec),
+                        "band": band})
+            except Exception as ex:
+                diag.append(f"wifi oid={oid} error={type(ex).__name__}")
+        self.wifi_diag = "\n".join(diag)
+        return out
+
+    def update_wifi(self, info, ssid, password):
+        if not info.get("raw") or not info.get("ssidKey"):
+            raise RouterError("لم يتم التعرف على إعدادات الواي فاي في هذا الراوتر. انسخ التشخيص من الإعدادات وابعهته.")
+        ssid = (ssid or "").strip()
+        if not ssid or len(ssid) > 32:
+            raise RouterError("اسم الشبكة من 1 إلى 32 حرفًا.")
+        if password and not (8 <= len(password) <= 63):
+            raise RouterError("كلمة مرور الواي فاي من 8 إلى 63 حرفًا، أو اتركها فارغة للإبقاء على الحالية.")
+        o = copy.deepcopy(info["raw"]); o[info["ssidKey"]] = ssid
+        # Never send a masked/empty password back (same guard as PPPoE).
+        for k in list(o):
+            if any(x in k.lower() for x in ("password","passwd","passphrase","preshared","psk")):
+                del o[k]
+        if isinstance(o.get("Security"), dict):
+            for k in list(o["Security"]):
+                if any(x in k.lower() for x in ("password","passphrase","preshared","psk")):
+                    del o["Security"][k]
+        if password and set(password) != {"*"}:
+            if not info["passKey"]:
+                raise RouterError("لا يوجد حقل معروف لكلمة مرور الواي فاي في هذا الراوتر. انسخ التشخيص وابعهته.")
+            if info.get("passInSecurity"): o["Security"][info["passKey"]] = password
+            else: o[info["passKey"]] = password
+        self.dal_write("PUT", info["oid"], info["index"], o)
+        for chk in self.wifi_networks():
+            if chk["oid"] == info["oid"] and chk["index"] == info["index"]:
+                if chk["ssid"] != ssid:
+                    raise RouterError("لم يُحفظ اسم الشبكة كما أُدخل. تحقق من صفحة الراوتر.")
+                return
+        raise RouterError("تعذر التحقق من الحفظ. تحقق من صفحة الراوتر.")
+
+    def reboot(self):
+        if not self.session_key: self.relogin()
+        # zyxel-mcp (same DAL family): POST /cgi-bin/Reboot, session cookie.
+        # Router drops the connection while restarting; that is success-ish,
+        # an explicit HTTP error is failure. Never claim more than sent.
+        try:
+            self.send(f"/cgi-bin/Reboot?sessionkey={self.session_key}",
+                      "POST", timeout=5)
+        except RouterError:
+            raise RouterError("رفض الراوتر أمر إعادة التشغيل. جرّب من صفحة الراوتر.")
+        except Exception:
+            pass  # connection dropped = restarting
+        self.session_key = None; self.aes_key = None; self.cookies.clear()
+
+
 # ---------------- usage ledger (delta accounting, JSON on host) ----------------
 class _NoLock:
     def __enter__(self): return self
@@ -845,6 +934,11 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
  <label style="display:flex;gap:8px;align-items:center"><input id="qAutoCut" type="checkbox" style="width:auto"> قطع تلقائي: حظر الجهاز أول ما حصته تخلص</label>
  <button onclick="saveQuota()">حفظ تقسيم الجيجات</button>
  <div class="sub" id="qMsg">المتبقي بيتقسم بالتساوي على المتصلين، وتقدر تخصص لكل جهاز من تبويب الاستهلاك.</div></div>
+ <div class="card"><div class="name">الواي فاي والراوتر</div>
+ <div id="wifiBox"><div class="sub">جارٍ قراءة شبكات الواي فاي…</div></div>
+ <button class="danger" onclick="rebootRouter()">إعادة تشغيل الراوتر</button>
+ <div class="sub">إعادة التشغيل بتقطع النت حوالي دقيقة والإعدادات بتفضل زي ما هي.</div>
+ <div class="err" id="wifiMsg"></div></div>
  <div class="card"><div class="name">الإعدادات</div>
  <button class="ghost" onclick="copyDiag()">نسخ تشخيص الاستهلاك</button>
  <button class="ghost" onclick="resetLedger()">تصفير دفتر الاستهلاك</button>
@@ -1029,11 +1123,31 @@ async function savePppoe(){if(!confirm('سيتم تغيير إعدادات ال�
  vlan:num('ppVlan'),mtu:num('ppMtu'),vpi:num('ppVpi'),vci:num('ppVci'),confirm:true});
  $('ppMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>'}
  catch(e){$('ppMsg').textContent=e.message}}
+let WIFI=[];
+async function loadWifi(){const el=$('wifiBox');if(!el)return;
+ try{const j=await api('/api/wifi');WIFI=j.networks;if(j.diag)DIAG=j.diag;
+  if(!WIFI.length){el.innerHTML='<div class="sub">لم يتم التعرف على إعدادات الواي فاي في هذا الراوتر لسه. انسخ التشخيص من تحت وابعهته عشان نربط حقول راوترك الحقيقية.</div>';return}
+  el.innerHTML=WIFI.map((w,i)=>`<label>اسم الشبكة${w.band?' ('+esc(w.band)+')':''}</label>
+   <input id="wfSsid${i}" value="${esc(w.ssid)}">
+   <label>كلمة المرور (اتركها فارغة للإبقاء على الحالية)</label>
+   <input id="wfPass${i}" type="password" ${w.hasPass?'':'disabled placeholder="حقل كلمة المرور غير معروف في هذا الراوتر"'}>
+   <button onclick="saveWifi(${i})">حفظ الواي فاي</button>`).join('')}
+ catch(e){el.innerHTML='<div class="err">'+esc(e.message)+'</div>'}}
+async function saveWifi(i){if(!confirm('تغيير الواي فاي هيفصل كل الأجهزة وهتحتاج توصل بالاسم/كلمة المرور الجديدة. متابعة؟'))return;
+ $('wifiMsg').textContent='جارٍ الحفظ والتحقق…';
+ try{await api('/api/wifi',{index:i,ssid:$('wfSsid'+i).value,pass:$('wfPass'+i).value,confirm:true});
+  $('wifiMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>';loadWifi()}
+ catch(e){$('wifiMsg').textContent=e.message}}
+async function rebootRouter(){if(!confirm('إعادة تشغيل الراوتر؟ النت هيقطع حوالي دقيقة.'))return;
+ $('wifiMsg').textContent='جارٍ إرسال أمر إعادة التشغيل…';
+ try{await api('/api/reboot',{confirm:true});
+  $('wifiMsg').innerHTML='<span class="ok">اترسل أمر إعادة التشغيل. استنى دقيقة وبعدين افتح التطبيق تاني.</span>'}
+ catch(e){$('wifiMsg').textContent=e.message}}
 function tab(t){try{localStorage.setItem('router-tab',t)}catch(e){}
  for(const x of['devices','blocked','usage','pppoe','settings'])
  $('tab-'+x).classList.toggle('hide',x!==t);
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('act',b.dataset.t===t));
- if(t==='pppoe')loadPppoe();if(t==='devices'||t==='blocked'||t==='usage')refresh()}
+ if(t==='pppoe')loadPppoe();if(t==='settings')loadWifi();if(t==='devices'||t==='blocked'||t==='usage')refresh()}
 async function copyDiag(){await navigator.clipboard.writeText(DIAG).catch(()=>{});
  $('setMsg').textContent='تم نسخ التشخيص (أسماء الحقول فقط).'}
 async function resetLedger(){if(!confirm('تصفير دفتر الاستهلاك؟'))return;
@@ -1149,6 +1263,14 @@ class Handler(BaseHTTPRequestHandler):
                         {k: i[k] for k in ("name","user","vlan","mtu","vpi","vci")} for i in ifs],
                         "diag": (c.diag + "\n" + c.pppoe_diag).strip()}
                 return self._json(200, self._with_router(s, work))
+            if self.path == "/api/wifi":
+                def work(c):
+                    nets = c.wifi_networks(); s["wifi"] = nets
+                    return {"networks": [
+                        {"ssid": n["ssid"], "band": n["band"],
+                         "hasPass": bool(n["passKey"])} for n in nets],
+                        "diag": (c.diag + "\n" + c.wifi_diag).strip()}
+                return self._json(200, self._with_router(s, work))
         except Exception as e:
             return self._json(502, {"error": str(e)})
         return self._json(404, {"error": "غير موجود"})
@@ -1218,6 +1340,22 @@ class Handler(BaseHTTPRequestHandler):
                                    data.get("mtu"), data.get("vpi"), data.get("vci"))
                     s["pppoe"] = None
                 self._with_router(s, work)
+            elif self.path == "/api/wifi":
+                if not data.get("confirm"):
+                    return self._json(400, {"error": "يلزم التأكيد قبل تغيير الواي فاي."})
+                def work(c):
+                    nets = s.get("wifi") or c.wifi_networks()
+                    idx = int(data.get("index", 0))
+                    if idx >= len(nets):
+                        raise RouterError("لم يتم التعرف على إعدادات الواي فاي. انسخ التشخيص وابعهته.")
+                    c.update_wifi(nets[idx], str(data.get("ssid", "")),
+                                  str(data.get("pass", "")))
+                    s["wifi"] = None
+                self._with_router(s, work)
+            elif self.path == "/api/reboot":
+                if not data.get("confirm"):
+                    return self._json(400, {"error": "يلزم التأكيد قبل إعادة التشغيل."})
+                self._with_router(s, lambda c: c.reboot())
             elif self.path == "/api/reset-ledger":
                 APP.ledger.reset()
             else:

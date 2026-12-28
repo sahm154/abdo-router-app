@@ -21,6 +21,9 @@ PUB_PEM = open(tmp+"/p.pem").read()
 
 STATE = {"aes": None, "counters": 1000, "blocked": [], "queues": [], "classes": [],
          "logins": 0, "logouts": 0, "busy_once": True, "stale_once": False,
+         "wifi": {"Index":1,"SSID":"HomeWiFi","OperatingFrequencyBand":"2.4GHz",
+                   "Security":{"KeyPassphrase":"****","ModeEnabled":"WPA2-Personal"}},
+         "reboots": 0,
          "pppoe": {"index":1,"Name":"IPoE/PPPoE","pppUsername":"old@isp","pppPassword":"****",
                    "MaxMTUSize":1492,"VLANID":0,"VLANEnable":False,"vpivci":"8/35",
                    "Encapsulation":"PPPoE","Mode":"Routing","Type":"IPoE"}}
@@ -63,6 +66,7 @@ class Mock(BaseHTTPRequestHandler):
           "qos_classifier":{"result":"ZCFG_SUCCESS","Object":STATE["classes"] or
             [{"Index":0,"Name":"DefaultC","DestMACAddress":"","QueueIndex":0}]},
           "wan":{"result":"ZCFG_SUCCESS","Object":[STATE["pppoe"]]},
+          "Device.WiFi.SSID":{"result":"ZCFG_SUCCESS","Object":[STATE["wifi"]]},
           "cardpage_status":{"result":"ZCFG_SUCCESS","Object":[{"SSID":"HomeWiFi","DownstreamCurrRate":30720,"UpstreamCurrRate":5120,"WanLanInfo":[
             {"Name":"ppp0","X_ZYXEL_Type":"WAN","Stats":{"BytesSent":c,"BytesReceived":c*2}}],
             "LanInfo":[{"Name":"LAN1","Stats":{"BytesSent":1,"BytesReceived":2}}]}]},
@@ -86,6 +90,8 @@ class Mock(BaseHTTPRequestHandler):
             assert plain["Input_Account"] == "admin"
             assert base64.b64decode(plain["Input_Passwd"]) == b"secret123"
             return self.reply(enc({"result":"ZCFG_SUCCESS","sessionkey":"sk1"}))
+        if "/cgi-bin/Reboot" in self.path:
+            STATE["reboots"] += 1; return self.reply(b"{}")
         if "UserLogout" in self.path:
             STATE["logouts"] += 1; return self.reply(b"{}")
         oid = self.path.split("oid=")[1].split("&")[0]
@@ -105,6 +111,8 @@ class Mock(BaseHTTPRequestHandler):
             STATE["classes"] = [q for q in STATE["classes"] if q["Index"] != idx]
         if oid == "wan" and self.command == "PUT":
             STATE["pppoe"] = data
+        if oid == "Device.WiFi.SSID" and self.command == "PUT":
+            STATE["wifi"] = data
         return self.reply(enc({"result":"ZCFG_SUCCESS","sessionkey":"sk1"}))
 
 mock = ThreadingHTTPServer(("127.0.0.1",0), Mock)
@@ -170,6 +178,20 @@ code,j = api("/api/pppoe",{"index":0,"user":"new@isp2","pass":"pw2","vlan":20,
 assert code==200, j
 assert STATE["pppoe"]["pppUsername"]=="new@isp2" and STATE["pppoe"]["MaxMTUSize"]==1480
 assert STATE["pppoe"]["vpivci"]=="8/35" and STATE["pppoe"]["VLANID"]==20
+
+# Wi-Fi + reboot: discovery, masked password never sent, confirm required
+code,j = api("/api/wifi"); assert code==200 and j["networks"][0]["ssid"]=="HomeWiFi", (code,j)
+assert j["networks"][0]["hasPass"] is True and "wifi oid=" in j["diag"], j
+code,j = api("/api/wifi",{"index":0,"ssid":"AbdoWiFi","pass":""})  # no confirm
+assert code == 400, (code,j)
+code,j = api("/api/wifi",{"index":0,"ssid":"AbdoWiFi","pass":"","confirm":True})
+assert code==200, j
+assert STATE["wifi"]["SSID"]=="AbdoWiFi"
+assert "KeyPassphrase" not in STATE["wifi"].get("Security",{}), STATE["wifi"]  # masked not resent
+code,j = api("/api/wifi",{"index":0,"ssid":"AbdoWiFi","pass":"short","confirm":True})
+assert code == 502, (code,j)  # <8 chars rejected honestly
+code,j = api("/api/reboot",{}); assert code == 400, (code,j)  # confirm required
+code,j = api("/api/reboot",{"confirm":True}); assert code==200 and STATE["reboots"]==1, (code,j,STATE)
 code,j = api("/api/logout",{}); assert code==200,j
 assert STATE["logouts"] >= 1, STATE  # only Abdo's logout button ends it
 # saved login: persists after logout, auto-login works, forget clears it

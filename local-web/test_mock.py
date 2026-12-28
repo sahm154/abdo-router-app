@@ -20,6 +20,9 @@ N = grab("modulus:","publicExponent"); D = grab("privateExponent:","prime1")
 PUB_PEM = open(tmp+"/p.pem").read()
 
 STATE = {"aes": None, "counters": 1000, "blocked": [], "queues": [], "classes": [],
+         "wifi": {"Index":1,"SSID":"HomeWiFi","OperatingFrequencyBand":"2.4GHz",
+                   "Security":{"KeyPassphrase":"****","ModeEnabled":"WPA2-Personal"}},
+         "reboots": 0,
          "pppoe": {"Index":0,"Name":"Internet","PPPUsername":"old@isp","PPPPassword":"x",
                    "Encapsulation":"PPPoE","VLANID":10,"MTU":1492}}
 def enc(obj):
@@ -56,6 +59,7 @@ class Mock(BaseHTTPRequestHandler):
           "qos_classifier":{"result":"ZCFG_SUCCESS","Object":STATE["classes"] or
             [{"Index":0,"Name":"DefaultC","DestMACAddress":"","QueueIndex":0}]},
           "broadband":{"result":"ZCFG_SUCCESS","Object":[STATE["pppoe"]]},
+          "Device.WiFi.SSID":{"result":"ZCFG_SUCCESS","Object":[STATE["wifi"]]},
           "cardpage_status":{"result":"ZCFG_SUCCESS","Object":[{"SSID":"HomeWiFi","DownstreamCurrRate":30720,"UpstreamCurrRate":5120}]},
         }.get(oid, {"result":"ZCFG_FAIL"})
         return self.reply(enc(data))
@@ -73,6 +77,8 @@ class Mock(BaseHTTPRequestHandler):
             assert plain["Input_Account"] == "admin"
             assert base64.b64decode(plain["Input_Passwd"]) == b"secret123"
             return self.reply(enc({"result":"ZCFG_SUCCESS","sessionkey":"sk1"}))
+        if "/cgi-bin/Reboot" in self.path:
+            STATE["reboots"] += 1; return self.reply(b"{}")
         if "UserLogout" in self.path: return self.reply(b"{}")
         oid = self.path.split("oid=")[1].split("&")[0]
         data = dec(body) if body else {}
@@ -91,6 +97,8 @@ class Mock(BaseHTTPRequestHandler):
             STATE["classes"] = [q for q in STATE["classes"] if q["Index"] != idx]
         if oid == "broadband" and self.command == "PUT":
             STATE["pppoe"] = data
+        if oid == "Device.WiFi.SSID" and self.command == "PUT":
+            STATE["wifi"] = data
         return self.reply(enc({"result":"ZCFG_SUCCESS","sessionkey":"sk1"}))
 
 mock = ThreadingHTTPServer(("127.0.0.1",0), Mock)
@@ -243,3 +251,17 @@ if "def poll_loop" in src:
     assert "شبكة موثوقة" in src
 print("PONYTAIL MUST-FIX TESTS PASSED")
 print("ALL MOCK TESTS PASSED")
+
+# Wi-Fi + reboot: discovery, masked password never sent, confirm required
+code,j = api("/api/wifi"); assert code==200 and j["networks"][0]["ssid"]=="HomeWiFi", (code,j)
+assert j["networks"][0]["hasPass"] is True and "wifi oid=" in j["diag"], j
+code,j = api("/api/wifi",{"index":0,"ssid":"AbdoWiFi","pass":""})  # no confirm
+assert code == 400, (code,j)
+code,j = api("/api/wifi",{"index":0,"ssid":"AbdoWiFi","pass":"","confirm":True})
+assert code==200, j
+assert STATE["wifi"]["SSID"]=="AbdoWiFi"
+assert "KeyPassphrase" not in STATE["wifi"].get("Security",{}), STATE["wifi"]  # masked not resent
+code,j = api("/api/wifi",{"index":0,"ssid":"AbdoWiFi","pass":"short","confirm":True})
+assert code == 502, (code,j)  # <8 chars rejected honestly
+code,j = api("/api/reboot",{}); assert code == 400, (code,j)  # confirm required
+code,j = api("/api/reboot",{"confirm":True}); assert code==200 and STATE["reboots"]==1, (code,j,STATE)
