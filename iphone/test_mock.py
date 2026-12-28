@@ -50,9 +50,9 @@ class Mock(BaseHTTPRequestHandler):
         c = STATE["counters"]; STATE["counters"] += 500_000_000  # +0.5GB per read
         data = {
           "lanhosts":{"result":"ZCFG_SUCCESS","Object":[{"IPAddress":"192.168.1.5",
-            "HostName":"iPhone","PhysAddress":"AA:BB:CC:DD:EE:FF","Active":True}]},
+            "HostName":"iPhone","PhysAddress":"11:22:33:44:55:66","Active":True}]},
           "Device.WiFi.AccessPoint.AssociatedDevice":{"result":"ZCFG_SUCCESS",
-            "Object":[{"MACAddress":"AA:BB:CC:DD:EE:FF",
+            "Object":[{"MACAddress":"11:22:33:44:55:66",
                        "Stats":{"BytesSent":c//2,"BytesReceived":c}}]},
           "Device.IP.Interface":{"result":"ZCFG_SUCCESS","Object":[{"Alias":"ppp0",
             "Stats":{"BytesSent":c,"BytesReceived":c*2}}]},
@@ -147,6 +147,13 @@ assert j["wan"]["all"] > 0
 code,j = api("/api/block",{"mac":d["mac"],"blocked":True}); assert code==200,j
 code,j = api("/api/devices"); assert j["devices"][0]["blocked"] is True
 code,j = api("/api/block",{"mac":d["mac"],"blocked":False}); assert code==200,j
+code,j = api("/api/devices"); assert j["blocked"] == [], j["blocked"]  # empty state
+STATE["blocked"].append({"Enable":True,"Name":"RouterBlock-223344556677","Target":"Drop",
+    "MACAddress":"22:33:44:55:66:77","Index":7,"Order":1})  # offline device rule
+code,j = api("/api/devices")
+assert len(j["blocked"])==1 and j["blocked"][0]["online"] is False, j["blocked"]
+code,j = api("/api/block",{"mac":"22:33:44:55:66:77","index":7,"blocked":False}); assert code==200,j
+code,j = api("/api/devices"); assert j["blocked"] == [], j["blocked"]
 code,j = api("/api/limit",{"mac":d["mac"],"ip":d["ip"],"down":10,"up":5})
 assert code==200, j
 assert any(q["RateLimit"]==10000 for q in STATE["queues"]), STATE["queues"]
@@ -190,7 +197,7 @@ led2.accumulate("M",250,100100); assert led2.totals("M")["all"] == 200
 # 5: Enable as string "false" is NOT blocked
 c5 = S.ZyxelClient("192.168.1.1")
 c5.dal_get = lambda oid, **k: {"result":"ZCFG_SUCCESS","Object":[
-    {"Name":"RouterBlock-X","MACAddress":"AA:BB:CC:DD:EE:FF","Index":0,"Enable":"false","Order":1},
+    {"Name":"RouterBlock-X","MACAddress":"11:22:33:44:55:66","Index":0,"Enable":"false","Order":1},
     {"Name":"RouterBlock-Y","MACAddress":"AA:BB:CC:DD:EE:00","Index":1,"Enable":"true","Order":2}]}
 rules = c5.block_rules(); assert rules[0]["enabled"] is False and rules[1]["enabled"] is True, rules
 assert "حظر إنترنت IPv4" in open(S.__file__,encoding="utf-8").read()
@@ -245,15 +252,15 @@ def write7(method,oid,idx,data):
     return {"result":"ZCFG_SUCCESS"}
 c7._probe_qos = probe7; c7.dal_write = write7
 try:
-    c7.set_limit("AA:BB:CC:DD:EE:FF","192.168.1.5",10,0); assert False
+    c7.set_limit("11:22:33:44:55:66","192.168.1.5",10,0); assert False
 except S.RouterError: pass
 qpost = [w[3] for w in writes if w[0]=="POST" and w[1]=="qos_queue"][0]
 assert qpost["DestMACAddress"]=="" and qpost["SourceIP"]=="", qpost  # stripped
 assert not any(q["Name"].startswith("RouterQ-") for q in state7["queues"]), state7  # rolled back
 state7["bad_rate"]=False; writes.clear()
-c7.set_limit("AA:BB:CC:DD:EE:FF","192.168.1.5",10,0)
+c7.set_limit("11:22:33:44:55:66","192.168.1.5",10,0)
 cpost = [w[3] for w in writes if w[0]=="POST" and w[1]=="qos_classifier"][0]
-assert cpost["DestMACAddress"]=="AA:BB:CC:DD:EE:FF" and cpost["SourceMACAddress"]=="", cpost
+assert cpost["DestMACAddress"]=="11:22:33:44:55:66" and cpost["SourceMACAddress"]=="", cpost
 assert cpost["DestIP"] in ("","192.168.1.5"), cpost
 # 3+6: background never logs in over the manual session; LAN warning present
 src = open(S.__file__,encoding="utf-8").read()

@@ -479,7 +479,8 @@ class ZyxelClient:
                         "mac": str(r.get("MACAddress","")).upper(),
                         "index": int(r.get("Index", -1)),
                         "enabled": bool(_bool_field(r, ["Enable","Enabled","Active"])),
-                        "order": int(r.get("Order", 0))})
+                        "order": int(r.get("Order", 0)),
+                        "target": str(r.get("Target",""))})
         return out
 
     def block(self, mac):
@@ -497,9 +498,10 @@ class ZyxelClient:
             "SourcePortRangeMax": -1, "DestPort": -1, "DestPortRangeMax": -1,
             "IPv6header": "", "IPv6headertypes": ""})
 
-    def unblock(self, mac):
+    def unblock(self, mac, index=None):
         for r in self.block_rules():
-            if r["mac"] == mac.upper() and r["name"].startswith(("RouterBlock-","AbdoBlock-")):
+            if (index is not None and r["index"] == index) or \
+               (r["mac"] == mac.upper() and r["name"].startswith(("RouterBlock-","AbdoBlock-"))):
                 if r["index"] < 0: raise RouterError("القاعدة بلا معرّف. حدّث القائمة.")
                 self.dal_write("DELETE", "firewall_acl", r["index"], {})
 
@@ -801,6 +803,7 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
 <section id="main" class="hide"><div class="dev"><h1 id="title">Router</h1>
 <button class="small danger" onclick="logout()">خروج</button></div><div class="sub" id="status"></div>
 <div id="tab-devices"></div>
+<div id="tab-blocked" class="hide"></div>
 <div id="tab-usage" class="hide"></div>
 <div id="tab-pppoe" class="hide"></div>
 <div id="tab-settings" class="hide">
@@ -812,11 +815,12 @@ nav button.act{color:#2fbf9b}.hide{display:none}pre{white-space:pre-wrap;color:#
 </section></div>
 <nav id="nav" class="hide">
 <button data-t="devices" class="act" onclick="tab('devices')">الأجهزة</button>
+<button data-t="blocked" onclick="tab('blocked')">المحظورين</button>
 <button data-t="usage" onclick="tab('usage')">الاستهلاك</button>
 <button data-t="pppoe" onclick="tab('pppoe')">PPPoE</button>
 <button data-t="settings" onclick="tab('settings')">الإعدادات</button></nav>
 <script>
-let DEV=[],DIAG='',PP=null;
+let DEV=[],BLOCKED=[],DIAG='',PP=null;
 const $=id=>document.getElementById(id);
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',
  headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
@@ -829,7 +833,7 @@ async function login(){$('loginErr').textContent='جارٍ الدخول…';
  $('nav').classList.remove('hide');$('title').textContent=j.model||'Router';refresh()}
  catch(e){$('loginErr').textContent=e.message}}
 async function refresh(){try{const j=await api('/api/devices');DEV=j.devices;DIAG=j.diag||'';
- $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';renderDevices();renderUsage(j.wan)}
+ $('status').textContent=DEV.filter(d=>d.active).length+' جهاز متصل الآن';BLOCKED=j.blocked||[];renderDevices();renderBlocked();renderUsage(j.wan)}
  catch(e){$('status').textContent=e.message}}
 let LIM={},ST={};try{LIM=JSON.parse(localStorage.getItem('router-limits')||'{}')}catch(e){}
 function saveLim(){try{localStorage.setItem('router-limits',JSON.stringify(LIM))}catch(e){}}
@@ -868,6 +872,13 @@ function renderUsage(wan){const perDev=DEV.some(d=>d.usage.all>=0);
  DEV.map(d=>`<div class="card"><div class="name">${esc(d.name)}</div>
  <div class="gb">اليوم <b>${gb(d.usage.today)}</b> · الشهر <b>${gb(d.usage.month)}</b> · الإجمالي <b>${gb(d.usage.all)}</b></div></div>`).join('')}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function renderBlocked(){$('tab-blocked').innerHTML=BLOCKED.length?BLOCKED.map((b,i)=>`<div class="card">
+ <div class="dev"><div><div class="name">${esc(b.name)}</div>
+ <div class="meta">${esc(b.mac)} · ${b.online?'متصل الآن':'غير متصل'}</div></div>
+ <button class="small ghost" onclick="unblockRule(${i})">فك الحظر</button></div></div>`).join('')
+ :'<div class="card">مفيش أجهزة محظورة</div>'}
+async function unblockRule(i){const b=BLOCKED[i];try{await api('/api/block',{mac:b.mac,index:b.index,blocked:false});refresh()}
+ catch(e){alert(e.message)}}
 async function block(i){const d=DEV[i];try{await api('/api/block',{mac:d.mac,blocked:!d.blocked});refresh()}
  catch(e){alert(e.message)}}
 async function loadPppoe(){const el=$('tab-pppoe');el.innerHTML='<div class="card">جارٍ القراءة…</div>';
@@ -888,10 +899,10 @@ async function savePppoe(){if(!confirm('سيتم تغيير إعدادات ال�
  vlan:num('ppVlan'),mtu:num('ppMtu'),vpi:num('ppVpi'),vci:num('ppVci'),confirm:true});
  $('ppMsg').innerHTML='<span class="ok">تم الحفظ والتحقق منه على الراوتر.</span>'}
  catch(e){$('ppMsg').textContent=e.message}}
-function tab(t){for(const x of['devices','usage','pppoe','settings'])
+function tab(t){for(const x of['devices','blocked','usage','pppoe','settings'])
  $('tab-'+x).classList.toggle('hide',x!==t);
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('act',b.dataset.t===t));
- if(t==='pppoe')loadPppoe();if(t==='devices'||t==='usage')refresh()}
+ if(t==='pppoe')loadPppoe();if(t==='devices'||t==='blocked'||t==='usage')refresh()}
 async function copyDiag(){await navigator.clipboard.writeText(DIAG).catch(()=>{});
  $('setMsg').textContent='تم نسخ التشخيص (أسماء الحقول فقط).'}
 async function resetLedger(){if(!confirm('تصفير دفتر الاستهلاك؟'))return;
@@ -939,12 +950,22 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/devices":
                 def work(c):
                     devices = c.devices(); APP.record_usage(c, devices)
-                    blocked = {r["mac"] for r in c.block_rules()
-                               if r["enabled"] and r["name"].startswith(("RouterBlock-","AbdoBlock-"))}
+                    rules = [r for r in c.block_rules() if r["enabled"] and r["mac"] and
+                             (r["name"].startswith(("RouterBlock-","AbdoBlock-"))
+                              or r["target"].lower() == "drop")]
+                    blocked = {r["mac"] for r in rules}
+                    names = {d["mac"]: d["name"] for d in devices}
+                    seen, blocked_list = set(), []
+                    for r in rules:
+                        if r["mac"] in seen: continue
+                        seen.add(r["mac"])
+                        blocked_list.append({"mac": r["mac"], "index": r["index"],
+                            "name": names.get(r["mac"], r["name"] or r["mac"]),
+                            "online": r["mac"] in names})
                     for d in devices:
                         d["blocked"] = d["mac"] in blocked
                         d["usage"] = APP.ledger.totals(d["mac"])
-                    return {"devices": devices, "diag": c.diag,
+                    return {"devices": devices, "blocked": blocked_list, "diag": c.diag,
                             "wan": APP.ledger.totals("WAN")}
                 return self._json(200, self._with_router(s, work))
             if self.path == "/api/pppoe":
@@ -990,8 +1011,12 @@ class Handler(BaseHTTPRequestHandler):
         if not s: return self._json(401, {"error": "سجّل الدخول أولًا."})
         try:
             if self.path == "/api/block":
-                self._with_router(s, lambda c: (c.block if data.get("blocked")
-                                                else c.unblock)(str(data["mac"])))
+                if data.get("blocked"):
+                    self._with_router(s, lambda c: c.block(str(data["mac"])))
+                else:
+                    idx = data.get("index")
+                    self._with_router(s, lambda c: c.unblock(
+                        str(data.get("mac","")), int(idx) if idx is not None else None))
             elif self.path == "/api/limit":
                 down, up = int(data.get("down", 0)), int(data.get("up", 0))
                 if not (0 <= down <= 30 and 0 <= up <= 30):
